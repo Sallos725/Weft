@@ -34,6 +34,7 @@ import { PipelineView } from "./components/PipelineView";
 import { QuickCaptureModal } from "./components/QuickCaptureModal";
 import { SettingsView } from "./components/SettingsView";
 import { type ToastMessage, ToastStack } from "./components/Toast";
+import { WeftLogo } from "./components/WeftLogo";
 import type {
   GraphData,
   HealthInfo,
@@ -304,11 +305,11 @@ export function App() {
       <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
         <div className="sidebar-brand">
           <div className="brand-mark">
-            <Sparkles size={15} />
+            <WeftLogo size={18} />
           </div>
           <div className="brand-copy">
             <span className="brand-title">Weft</span>
-            <span className="brand-sub">Personal AI Archive</span>
+            <span className="brand-sub">Knowledge Archive</span>
           </div>
           <button
             type="button"
@@ -647,7 +648,7 @@ export function App() {
               ) : displayedCards.length === 0 ? (
                 <div className="empty-hero">
                   <div className="empty-icon-wrap">
-                    <Sparkles size={22} />
+                    <WeftLogo size={28} />
                   </div>
                   <h2>
                     {hasActiveFilters

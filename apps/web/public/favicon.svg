@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <rect x="0.75" y="0.75" width="30.5" height="30.5" rx="7.5" fill="#111115" stroke="#27272e" stroke-width="1.5"/>
+  <!-- Warp (vertical threads, subdued) -->
+  <path
+    d="M11.5 6.2V8.0M11.5 15.0V25.8M20.5 6.2V17.0M20.5 24.0V25.8"
+    stroke="#71717a"
+    stroke-width="2.4"
+    stroke-linecap="round"
+  />
+  <!-- Weft (horizontal threads, crisp foreground) -->
+  <path
+    d="M6.2 11.5H17.0M24.0 11.5H25.8M6.2 20.5H8.0M15.0 20.5H25.8"
+    stroke="#f4f4f5"
+    stroke-width="2.4"
+    stroke-linecap="round"
+  />
+</svg>
