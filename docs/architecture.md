@@ -1,6 +1,6 @@
 # Weft — Unified Personal Knowledge Archive Architecture
 
-> GitHub 레포지토리뿐 아니라 **논문(arXiv), 기술 블로그/아티클, 유튜브 영상, 일반 북마크, 자유 메모**까지 하나의 지식 그래프("개인용 아카식 레코드")로 통합해 저장하고, **3채널 임베딩 + 한/영 Hybrid/Rerank + 원격 MCP + 관계 그래프 웹 UI**로 꺼내 쓰는 셀프호스팅 시스템.
+> GitHub 레포지토리, 학술 논문(DOI · arXiv · OpenReview · Semantic Scholar · HF Papers · BibTeX · PDF), 기술 아티클, 유튜브 영상, 일반 북마크, 자유 메모를 하나의 지식 그래프로 통합 저장하고, **3채널 임베딩 + 한/영 Hybrid RRF/Rerank + 선택적 백그라운드 LLM + 원격 MCP + 인터랙티브 클러스터 그래프 PWA**로 꺼내 쓰는 셀프호스팅 시스템.
 
 ---
 
@@ -10,71 +10,85 @@
 flowchart LR
     subgraph Clients["Zero-Friction Capture & Clients"]
         AI["AI Agents\n(Claude / Cursor / Antigravity)"]
-        BM["Browser Bookmarklet\n& Mobile Shortcuts"]
-        Browser["Web Dashboard\n(Cards · Graph · Pipeline)"]
+        BM["Bookmarklet · PWA Share Target\n& Mobile Shortcuts"]
+        Browser["Web Dashboard PWA\n(Archive · Cluster Graph · Pipeline · Settings)"]
     end
 
-    subgraph App["apps/server (Node.js + TypeScript + Hono)"]
-        MCP["/mcp\nStreamable HTTP MCP\n(Bearer Auth)"]
-        API["/api/*\nREST API"]
-        Static["Static Web UI\n(apps/web dist)"]
+    subgraph App["apps/server (Node.js 22 + TypeScript + Hono)"]
+        MCP["/mcp\nStreamable HTTP MCP\n(Stateful Session + SSE + Stateless)"]
+        API["/api/*\nREST API + PDF/BibTeX"]
+        Static["Static PWA Bundle\n(apps/web dist)"]
     end
 
-    subgraph Core["packages/core"]
-        Ingest["Smart URL Ingestor Router\n(GitHub · arXiv · YouTube · Readability + Reader Fallback)"]
-        Ret["Hybrid Retrieval + RRF\n+ Pipeline Cross-Match"]
-        Emb["EmbeddingProvider\n(Gemini / OpenAI / Ollama)"]
-        Rrk["RerankerProvider\n(Jina / Cohere / TEI / Noop)"]
-        Graph["Relation Graph Service\n(Recursive CTE)"]
+    subgraph Core["packages/core (@weft/core)"]
+        Ingest["Smart URL & Academic Ingestor\n(GitHub · DOI · arXiv · OpenReview · S2 · HF · YouTube · Readability · PDF/BibTeX)"]
+        Enrich["Optional Background LLM Queue\n(Concurrency 2 · Auto-Enrich)"]
+        Ret["3-Channel Hybrid Retrieval + RRF\n+ Cross-Encoder Rerank"]
+        Graph["Relation Graph Service\n(Recursive CTE + I/O Cross-Match)"]
+        Settings["Runtime Settings Studio\n(Hot-Swap Providers & Reindex)"]
     end
 
     subgraph Infra["Docker Compose"]
-        PG[("PostgreSQL 16\n+ pgvector (HNSW)\n+ pg_trgm")]
-        LocalAI["Optional Local Models\n(Ollama / TEI Profile)"]
+        PG[("PostgreSQL 16\npgvector (HNSW) + pg_trgm")]
+        Files[("weft_files Volume\nLocal PDF Archive")]
+        LocalAI["Optional Local AI Stack\n(Ollama / HuggingFace TEI)"]
     end
 
     AI -->|Streamable HTTP| MCP
     BM -->|POST /api/items/inbox| API
     Browser -->|HTTPS| Static
-    Browser -->|JSON| API
+    Browser -->|JSON / Multipart| API
 
     MCP --> Core
     API --> Core
 
-    Ingest -->|HTTPS| External["GitHub / arXiv / Web / Optional Reader"]
+    Ingest -->|HTTPS| External["GitHub / Crossref / OpenAlex / arXiv / Web / Reader Fallback"]
     Ret --> PG
     Graph --> PG
-    Emb -.->|API or Local| LocalAI
-    Rrk -.->|API or Local| LocalAI
+    Settings --> PG
+    Core --> Files
+    Enrich -.->|API or Local| LocalAI
+    Ret -.->|API or Local| LocalAI
 ```
 
 ---
 
-## 2. Core Workflow: 2-Step Client-Delegated Ingestion
+## 2. Dual-Mode Ingestion Workflows
+
+Weft supports both **zero-server-LLM client-delegated ingestion** (via MCP) and **zero-friction link/PDF drop** with optional server-side background LLM enrichment.
 
 ```mermaid
 sequenceDiagram
     actor User
     participant AI as MCP Client AI
-    participant MCP as Server (/mcp)
-    participant Ingest as Ingestor Router
+    participant Server as Weft Server (/mcp & /api)
+    participant Ingest as Smart Ingestor Router
+    participant Queue as Background LLM Queue
     participant DB as PostgreSQL (pgvector)
 
-    User->>AI: "이 SIGGRAPH 논문/블로그/psd2live 레포 기억해둬. see-through랑 이어져"
-    AI->>MCP: inspect_url(url)
-    MCP->>Ingest: Route by URL (GitHub / arXiv / YouTube / Readability+Fallback)
-    Ingest-->>MCP: Normalized snapshot (title, content, metadata)
-    MCP->>DB: Hybrid search for existing related items
-    DB-->>MCP: Candidate items (e.g. shitagaki-lab/see-through)
-    MCP-->>AI: Snapshot + existing candidates
+    rect rgb(30, 41, 59)
+    Note over User,DB: Path A — Client-Delegated 2-Step MCP Ingestion (Zero Server LLM Cost)
+    User->>AI: "이 레포/논문 기억해둬. 기존 프로젝트랑 이어져"
+    AI->>Server: inspect_url(url)
+    Server->>Ingest: Route by URL / DOI / arXiv / GitHub / Web
+    Ingest-->>Server: Normalized snapshot + metadata
+    Server->>DB: Hybrid search for existing related candidates
+    DB-->>Server: Candidate items
+    Server-->>AI: Snapshot + existing candidates
+    AI->>Server: save_item(summary, inputs/outputs, tags, relations)
+    Server->>DB: Upsert item + 3-channel embeddings + graph edges
+    end
 
-    Note over AI: AI synthesizes summary, I/O signature,<br/>why_interesting, integration_ideas,<br/>and relation edges (feeds_into / implements / explains)
-
-    AI->>MCP: save_item(structured_payload)
-    MCP->>MCP: Generate 3-channel embeddings (facts / context / io)
-    MCP->>DB: Upsert item + tags + relations + vectors
-    DB-->>MCP: Saved item & linked relations
-    MCP-->>AI: Confirmation
+    rect rgb(24, 38, 32)
+    Note over User,DB: Path B — Zero-Friction Capture + Optional Background LLM
+    User->>Server: Drop URL / PDF / Share Target -> POST /api/items/inbox
+    Server->>Ingest: Scrape metadata + snapshot (+ unpdf text extraction)
+    Server->>DB: Save immediately as status=inbox
+    Server-->>User: Instant response (non-blocking)
+    Server->>Queue: Enqueue enrichment job (if LLM_PROVIDER != none)
+    Queue->>DB: Fetch candidate neighbors & synthesize summary/IO/tags/relations
+    Queue->>DB: Update item + re-embed 3 channels
+    end
 ```
 
 ---
@@ -85,13 +99,13 @@ sequenceDiagram
 erDiagram
     ITEMS {
         uuid id PK
-        text canonical_key UK "github:owner/repo | arxiv:id | url | note:uuid"
+        text canonical_key UK "github:owner/repo | doi:... | arxiv:... | pdf:... | url | note:uuid"
         text kind "github_repo|paper|article|video|bookmark|note"
         text title
-        text url "nullable for notes"
+        text url "nullable for notes/pdfs"
         text description
-        text content_snapshot "README / abstract / cleaned article text"
-        jsonb metadata "kind-specific: stars, language, authors, siteName, imageUrl..."
+        text content_snapshot "README / abstract / cleaned article / extracted PDF text"
+        jsonb metadata "stars, language, authors, venue, doi, bibtex, pdfFileId..."
         text status "inbox|watching|tried|integrated|archived"
         text summary
         jsonb key_features
@@ -102,6 +116,7 @@ erDiagram
         text why_interesting
         text integration_ideas
         text notes
+        jsonb highlights
         vector fact_embedding
         vector context_embedding
         vector io_embedding
@@ -131,6 +146,12 @@ erDiagram
         timestamp created_at
     }
 
+    APP_SETTINGS {
+        text key PK "runtime"
+        jsonb value "live embedding/rerank/llm/reader/github config"
+        timestamp updated_at
+    }
+
     ITEMS ||--o{ ITEM_TAGS : has
     TAGS ||--o{ ITEM_TAGS : labels
     ITEMS ||--o{ ITEM_RELATIONS : source
@@ -141,21 +162,29 @@ erDiagram
 
 ## 4. Hybrid Retrieval, Rerank & Pipeline Matching
 
-- **3-Channel Embeddings**: `fact_embedding` (객관 스펙/본문), `context_embedding` (한국어 메모·관심 이유·연동 아이디어), `io_embedding` (입출력 포맷).
-- **2-Stage Retrieval**: `pg_trgm` Lexical + `fact_embedding` + `context_embedding` → **RRF** → **Pluggable Reranker** (`jina` / `cohere` / `tei` / `none`).
-- **Pipeline Matching**: `WITH RECURSIVE` CTE로 `feeds_into`/`extends`/`wraps`/`uses` 멀티홉 경로를 탐색하고, `outputs` ↔ `inputs` 교차 매칭으로 잠재 조합을 제안합니다.
+- **3-Channel Embeddings**:
+  - `fact_embedding`: Objective title, description, features, tech stack, and content snapshot.
+  - `context_embedding`: Personal notes, `why_interesting`, `integration_ideas`, highlights, and tags (supports cross-lingual Korean ↔ English recall).
+  - `io_embedding`: Semantic input/output signatures (`inputs` / `outputs`) for composable tool chaining.
+- **2-Stage Retrieval**: `pg_trgm` Lexical + `fact_embedding` + `context_embedding` → **Reciprocal Rank Fusion (RRF)** → **Pluggable Cross-Encoder Reranker** (`jina` / `voyage` / `cohere` / `tei` / `custom` / `none`).
+- **Graph Clustering & Pipeline Matching**:
+  - **Client Graph View**: Weighted Label Propagation community detection, dynamic cluster halos, memoized React Flow nodes with elastic force-directed dragging, and 1-hop neighborhood isolation.
+  - **Pipeline Discovery**: PostgreSQL `WITH RECURSIVE` CTE walks `feeds_into` / `extends` / `wraps` / `uses` multi-hop chains and pairs `outputs` ↔ `inputs` to suggest implicit composable steps.
 
 ---
 
 ## 5. Remote MCP Tool Specification (`/mcp`)
 
+The `/mcp` endpoint implements MCP **Streamable HTTP** with stateful `mcp-session-id` session tracking, persistent `GET /mcp` SSE streams, `DELETE /mcp` cleanup, and stateless single-request fallback, plus the `archive://index` resource.
+
 | Tool | 설명 |
 |---|---|
-| `inspect_url` | URL 타입 자동 판별(GitHub/arXiv/YouTube/Web+Reader fallback) 수집 + 기존 DB 관련 후보 반환 |
-| `save_item` | URL 기반 아이템 또는 자유 메모(`note`)를 구조화 데이터·I/O·메모·태그·관계와 함께 저장/인덱싱 |
+| `inspect_url` | URL/DOI/arXiv/GitHub 슬러그 타입 자동 판별 수집 + 기존 DB 관련 후보 반환 |
+| `save_item` | URL 기반 아이템 또는 자유 메모(`note`)를 구조화 데이터·I/O·메모·하이라이트·태그·관계와 함께 저장/인덱싱 |
+| `import_bibtex` | BibTeX(`.bib`) 문자열을 파싱해 논문 아이템으로 일괄 저장 및 3채널 인덱싱 |
 | `update_item` | 기존 아이템의 메모·상태·태그·관계 수정 또는 원본 메타/본문 재수집 |
-| `list_inbox` | Bookmarklet·웹 UI 등에서 빠르게 던져둔 미정리(`inbox`) 아이템 목록 조회 |
+| `list_inbox` | Bookmarklet·PWA 공유·웹 UI로 빠르게 던져둔 미정리(`inbox`) 아이템 목록 조회 |
 | `search_items` | 한/영 하이브리드 검색 + Rerank (`kind`/`status`/`tags` 필터 지원) |
-| `get_item_detail` | 아이템 전체 상세(본문 스냅샷 포함) + 연결된 incoming/outgoing 관계 엣지 조회 |
+| `get_item_detail` | 아이템 전체 상세(아카이브 본문 스냅샷 포함) + 연결된 incoming/outgoing 관계 엣지 조회 |
 | `find_related_items` | 명시적 관계 + 시맨틱 유사 + I/O 기반 다음 단계 파이프라인 후보 탐색 |
 | `suggest_pipeline` | 목표 또는 시작 아이템 기준으로 다단계 조합 파이프라인 및 잠재 I/O 연결 추천 |
