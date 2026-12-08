@@ -15,6 +15,13 @@ export type RerankerProviderType =
   | "custom"
   | "none";
 
+export type LlmProviderType =
+  | "none"
+  | "gemini"
+  | "openai"
+  | "ollama"
+  | "custom";
+
 export interface CoreConfig {
   databaseUrl: string;
   githubToken?: string;
@@ -44,6 +51,11 @@ export interface CoreConfig {
   cohereApiKey?: string;
   cohereRerankModel: string;
   teiRerankUrl: string;
+  llmProvider: LlmProviderType;
+  llmModel?: string;
+  llmBaseUrl?: string;
+  llmApiKey?: string;
+  autoEnrichOnInbox: boolean;
 }
 
 export interface RuntimeSettings {
@@ -61,6 +73,12 @@ export interface RuntimeSettings {
   githubToken: string;
   webReaderFallbackUrl: string;
   webReaderApiKey: string;
+
+  llmProvider: LlmProviderType;
+  llmModel: string;
+  llmBaseUrl: string;
+  llmApiKey: string;
+  autoEnrichOnInbox: boolean;
 }
 
 export interface RuntimeSettingsPatch {
@@ -79,6 +97,12 @@ export interface RuntimeSettingsPatch {
   githubToken?: string;
   webReaderFallbackUrl?: string;
   webReaderApiKey?: string;
+
+  llmProvider?: LlmProviderType;
+  llmModel?: string;
+  llmBaseUrl?: string;
+  llmApiKey?: string;
+  autoEnrichOnInbox?: boolean;
 }
 
 export interface MaskedRuntimeSettings {
@@ -101,8 +125,16 @@ export interface MaskedRuntimeSettings {
   hasWebReaderApiKey: boolean;
   webReaderApiKeyPreview: string;
 
+  llmProvider: LlmProviderType;
+  llmModel: string;
+  llmBaseUrl: string;
+  hasLlmApiKey: boolean;
+  llmApiKeyPreview: string;
+  autoEnrichOnInbox: boolean;
+
   activeEmbeddingProvider: string;
   activeRerankerProvider: string;
+  activeLlmProvider: string;
   updatedAt: string | null;
 }
 
@@ -142,6 +174,22 @@ export const DEFAULT_RERANK_MODELS: Record<RerankerProviderType, string> = {
   tei: "BAAI/bge-reranker-v2-m3",
   custom: "jina-reranker-v2-base-multilingual",
   none: "",
+};
+
+export const DEFAULT_LLM_ENDPOINTS: Record<LlmProviderType, string> = {
+  none: "",
+  gemini: "https://generativelanguage.googleapis.com/v1beta",
+  openai: "https://api.openai.com/v1/chat/completions",
+  ollama: "http://host.docker.internal:11434",
+  custom: "https://openrouter.ai/api/v1/chat/completions",
+};
+
+export const DEFAULT_LLM_MODELS: Record<LlmProviderType, string> = {
+  none: "",
+  gemini: "gemini-2.5-flash",
+  openai: "gpt-4.1-mini",
+  ollama: "qwen3:8b",
+  custom: "google/gemini-2.5-flash",
 };
 
 function parseProvider<T extends string>(
@@ -211,6 +259,15 @@ export function loadCoreConfig(
     cohereApiKey: env.COHERE_API_KEY || undefined,
     cohereRerankModel: env.COHERE_RERANK_MODEL ?? "rerank-v3.5",
     teiRerankUrl: env.TEI_RERANK_URL ?? "http://localhost:8081",
+    llmProvider: parseProvider(
+      env.LLM_PROVIDER,
+      ["none", "gemini", "openai", "ollama", "custom"] as const,
+      "none",
+    ),
+    llmModel: env.LLM_MODEL || undefined,
+    llmBaseUrl: env.LLM_BASE_URL || undefined,
+    llmApiKey: env.LLM_API_KEY || undefined,
+    autoEnrichOnInbox: (env.AUTO_ENRICH_ON_INBOX ?? "true").toLowerCase() !== "false",
   };
 }
 
@@ -301,5 +358,21 @@ export function coreConfigToRuntimeSettings(config: CoreConfig): RuntimeSettings
     githubToken: config.githubToken ?? "",
     webReaderFallbackUrl: config.webReaderFallbackUrl ?? "",
     webReaderApiKey: config.webReaderApiKey ?? "",
+
+    llmProvider: config.llmProvider,
+    llmModel: config.llmModel ?? DEFAULT_LLM_MODELS[config.llmProvider],
+    llmBaseUrl:
+      config.llmBaseUrl ??
+      (config.llmProvider === "ollama"
+        ? config.ollamaBaseUrl
+        : DEFAULT_LLM_ENDPOINTS[config.llmProvider]),
+    llmApiKey:
+      config.llmApiKey ??
+      (config.llmProvider === "gemini"
+        ? (config.geminiApiKey ?? "")
+        : config.llmProvider === "openai"
+          ? (config.openaiApiKey ?? "")
+          : ""),
+    autoEnrichOnInbox: config.autoEnrichOnInbox,
   };
 }

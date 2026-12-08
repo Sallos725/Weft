@@ -19,6 +19,7 @@ import {
   createEmbeddingProviderFromSettings,
   MockEmbeddingProvider,
 } from "../providers/embedding.js";
+import { extractJsonObject } from "../providers/llm.js";
 import {
   createRerankerProviderFromSettings,
   NoopRerankerProvider,
@@ -288,5 +289,13 @@ describe("embedding & rerank providers", () => {
     expect(
       createRerankerProviderFromSettings(voyageSettings, { strict: true }).name,
     ).toBe("voyage");
+  });
+
+  it("extracts valid JSON objects from fenced or prose-wrapped LLM responses", () => {
+    const fenced = 'Here is the result:\n```json\n{"summary": "테스트 요약", "tags": ["ai"]}\n```';
+    expect(extractJsonObject(fenced)).toEqual({
+      summary: "테스트 요약",
+      tags: ["ai"],
+    });
   });
 });

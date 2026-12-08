@@ -7,6 +7,7 @@ import { classifyUrl, type UrlIngestorRouter } from "../ingestors/router.js";
 import { generateBibtex, parseBibtex } from "../papers/bibtex.js";
 import { extractPdfInfo } from "../papers/pdf.js";
 import type { EmbeddingProvider } from "../providers/embedding.js";
+import { extractJsonObject, type LlmProvider } from "../providers/llm.js";
 import type { RerankerProvider } from "../providers/rerank.js";
 import {
   buildEmbeddingTexts,
@@ -24,6 +25,7 @@ import {
   type ItemSummary,
   type PipelineStep,
   type PipelineSuggestion,
+  RELATION_TYPES,
   type RelationInput,
   type RelationType,
   type SaveItemInput,
@@ -34,6 +36,28 @@ import {
   type UpdateItemInput,
   updateItemInputSchema,
 } from "../types.js";
+import { z } from "zod";
+
+const llmEnrichmentSchema = z.object({
+  summary: z.string().default(""),
+  keyFeatures: z.array(z.string()).default([]),
+  techStack: z.array(z.string()).default([]),
+  inputs: z.array(z.string()).default([]),
+  outputs: z.array(z.string()).default([]),
+  tags: z.array(z.string()).default([]),
+  integrationIdeas: z.string().default(""),
+  relations: z
+    .array(
+      z.object({
+        targetItem: z.string().min(1),
+        relationType: z.enum(RELATION_TYPES),
+        reason: z.string().default(""),
+        direction: z.enum(["outgoing", "incoming"]).default("outgoing"),
+        confidence: z.number().min(0).max(1).default(0.8),
+      }),
+    )
+    .default([]),
+});
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -91,6 +115,8 @@ export interface KnowledgeServiceDeps {
   ingestor: UrlIngestorRouter | (() => UrlIngestorRouter);
   embedding: EmbeddingProvider | (() => EmbeddingProvider);
   reranker: RerankerProvider | (() => RerankerProvider);
+  llm?: LlmProvider | null | (() => LlmProvider | null);
+  autoEnrichEnabled?: () => boolean;
 }
 
 export class KnowledgeService {
@@ -99,16 +125,33 @@ export class KnowledgeService {
   private readonly getIngestor: () => UrlIngestorRouter;
   private readonly getEmbedding: () => EmbeddingProvider;
   private readonly getReranker: () => RerankerProvider;
+  private readonly getLlm: () => LlmProvider | null;
+  private readonly getAutoEnrichEnabled: () => boolean;
+  private readonly enrichQueue: string[] = [];
+  private readonly enrichPending = new Set<string>();
+  private enrichRunning = 0;
 
   constructor(deps: KnowledgeServiceDeps) {
     this.db = deps.db;
     this.pool = deps.pool;
     this.getIngestor =
-      typeof deps.ingestor === "function" ? deps.ingestor : () => deps.ingestor as UrlIngestorRouter;
+      typeof deps.ingestor === "function"
+        ? deps.ingestor
+        : () => deps.ingestor as UrlIngestorRouter;
     this.getEmbedding =
-      typeof deps.embedding === "function" ? deps.embedding : () => deps.embedding as EmbeddingProvider;
+      typeof deps.embedding === "function"
+        ? deps.embedding
+        : () => deps.embedding as EmbeddingProvider;
     this.getReranker =
-      typeof deps.reranker === "function" ? deps.reranker : () => deps.reranker as RerankerProvider;
+      typeof deps.reranker === "function"
+        ? deps.reranker
+        : () => deps.reranker as RerankerProvider;
+    this.getLlm =
+      typeof deps.llm === "function"
+        ? deps.llm
+        : () => (deps.llm ?? null) as LlmProvider | null;
+    this.getAutoEnrichEnabled =
+      deps.autoEnrichEnabled ?? (() => this.getLlm() !== null);
   }
 
   private get ingestor(): UrlIngestorRouter {
@@ -121,6 +164,48 @@ export class KnowledgeService {
 
   private get reranker(): RerankerProvider {
     return this.getReranker();
+  }
+
+  private get llm(): LlmProvider | null {
+    return this.getLlm();
+  }
+
+  enqueueBackgroundEnrich(itemId: string): boolean {
+    if (!this.getAutoEnrichEnabled() || !this.llm) {
+      return false;
+    }
+    if (this.enrichPending.has(itemId)) {
+      return true;
+    }
+    this.enrichPending.add(itemId);
+    this.enrichQueue.push(itemId);
+    this.drainEnrichQueue();
+    return true;
+  }
+
+  private drainEnrichQueue(): void {
+    const MAX_CONCURRENCY = 2;
+    while (this.enrichRunning < MAX_CONCURRENCY && this.enrichQueue.length > 0) {
+      const nextId = this.enrichQueue.shift()!;
+      this.enrichRunning++;
+      this.enrichItem(nextId)
+        .then((res) => {
+          console.log(
+            `[weft:enrich] Enriched "${res.item.title}" (+${res.linkedRelations} relations)`,
+          );
+        })
+        .catch((err) => {
+          console.warn(
+            `[weft:enrich] Background enrichment failed for ${nextId}:`,
+            err instanceof Error ? err.message : err,
+          );
+        })
+        .finally(() => {
+          this.enrichRunning--;
+          this.enrichPending.delete(nextId);
+          this.drainEnrichQueue();
+        });
+    }
   }
 
   private async resolveItemRow(idOrKey: string) {
@@ -1610,5 +1695,201 @@ export class KnowledgeService {
       throw new Error("Failed to reload uploaded PDF item");
     }
     return reloaded;
+  }
+
+  async enrichItem(idOrKey: string): Promise<{
+    item: ItemDetail;
+    linkedRelations: number;
+    provider: string;
+    model: string;
+  }> {
+    const provider = this.llm;
+    if (!provider) {
+      throw new Error(
+        "자동 정리 LLM이 설정되지 않았습니다. Settings Studio에서 LLM 프로바이더를 활성화하세요.",
+      );
+    }
+
+    const detail = await this.getItemDetail(idOrKey);
+    if (!detail) {
+      throw new Error(`Item not found: "${idOrKey}"`);
+    }
+
+    // Gather existing archive candidates so the LLM can link relations
+    const probeQuery = [
+      detail.title,
+      detail.description,
+      detail.whyInteresting,
+      detail.contentSnapshot.slice(0, 800),
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    const candidates = probeQuery.trim()
+      ? (
+          await this.searchItems({
+            query: probeQuery,
+            topK: 7,
+            useRerank: false,
+          })
+        )
+          .filter((r) => r.item.id !== detail.id)
+          .slice(0, 6)
+          .map((r) => ({
+            canonicalKey: r.item.canonicalKey,
+            kind: r.item.kind,
+            title: r.item.title,
+            summary: r.item.summary || r.item.description,
+            inputs: r.item.inputs,
+            outputs: r.item.outputs,
+          }))
+      : [];
+
+    const systemPrompt = `You are Weft, a personal technical knowledge graph curator.
+Analyze the provided item and return ONLY a single valid JSON object with this exact schema:
+{
+  "summary": "2-3 sentence concise Korean summary explaining what this is and what problem it solves",
+  "keyFeatures": ["3 to 6 concise Korean bullet points of key capabilities or insights"],
+  "techStack": ["key languages, frameworks, models, or protocols"],
+  "inputs": ["kebab-case English semantic input formats ONLY if this is a tool/repo/model (e.g. single-image, pdf, markdown); otherwise []"],
+  "outputs": ["kebab-case English semantic output formats ONLY if this is a tool/repo/model (e.g. layered-psd, json, embeddings); otherwise []"],
+  "tags": ["3 to 7 lowercase kebab-case tags"],
+  "integrationIdeas": "1-2 Korean sentences on practical workflow/integration ideas",
+  "relations": [
+    {
+      "targetItem": "EXACT canonicalKey from existingCandidates",
+      "relationType": "feeds_into|similar_to|alternative_to|extends|wraps|uses|implements|explains|reviews|cites|related_to",
+      "direction": "outgoing|incoming",
+      "reason": "short Korean reason why they connect",
+      "confidence": 0.85
+    }
+  ]
+}
+Rules:
+- Only include relations to items present in existingCandidates when genuinely meaningful (confidence >= 0.65). Otherwise return [].
+- Never invent URLs or fake facts. Keep Korean phrasing crisp and natural.`;
+
+    const userPrompt = JSON.stringify(
+      {
+        item: {
+          canonicalKey: detail.canonicalKey,
+          kind: detail.kind,
+          title: detail.title,
+          url: detail.url,
+          description: detail.description,
+          userWhyInteresting: detail.whyInteresting,
+          existingTags: detail.tags,
+          metadata: {
+            language: detail.metadata.language,
+            topics: detail.metadata.topics,
+            authors: detail.metadata.authors,
+            venue: detail.metadata.venue,
+            year: detail.metadata.year,
+            siteName: detail.metadata.siteName,
+          },
+          contentSnapshot: detail.contentSnapshot.slice(0, 6000),
+        },
+        existingCandidates: candidates,
+      },
+      null,
+      2,
+    );
+
+    const rawJson = await provider.completeJson(systemPrompt, userPrompt);
+    const parsedObj = extractJsonObject(rawJson);
+    const enriched = llmEnrichmentSchema.parse(parsedObj);
+
+    const mergedTags = Array.from(
+      new Set([
+        ...detail.tags,
+        ...enriched.tags.map(normalizeTag).filter(Boolean),
+      ]),
+    ).slice(0, 10);
+
+    const validRelations: RelationInput[] = enriched.relations
+      .filter((r) => r.confidence >= 0.65)
+      .map((r) => ({
+        targetItem: r.targetItem,
+        relationType: r.relationType,
+        reason: r.reason,
+        confidence: r.confidence,
+        direction: r.direction,
+      }));
+
+    // Preserve user's own whyInteresting and notes; promote inbox -> watching
+    const nextStatus: ItemStatus =
+      detail.status === "inbox" ? "watching" : detail.status;
+
+    const updated = await this.updateItem(
+      {
+        idOrKey: detail.id,
+        status: nextStatus,
+        summary: enriched.summary || detail.summary,
+        keyFeatures:
+          enriched.keyFeatures.length > 0
+            ? enriched.keyFeatures
+            : detail.keyFeatures,
+        techStack:
+          enriched.techStack.length > 0 ? enriched.techStack : detail.techStack,
+        inputs: enriched.inputs.length > 0 ? enriched.inputs : detail.inputs,
+        outputs:
+          enriched.outputs.length > 0 ? enriched.outputs : detail.outputs,
+        integrationIdeas: detail.integrationIdeas || enriched.integrationIdeas,
+        tags: mergedTags,
+        addRelations: validRelations,
+        refreshSource: false,
+      },
+      "ai",
+    );
+
+    const linkedRelations =
+      updated.outgoingRelations.length +
+      updated.incomingRelations.length -
+      (detail.outgoingRelations.length + detail.incomingRelations.length);
+
+    return {
+      item: updated,
+      linkedRelations: Math.max(0, linkedRelations),
+      provider: provider.name,
+      model: provider.model,
+    };
+  }
+
+  async enrichInboxBatch(limit = 10): Promise<{
+    total: number;
+    enriched: number;
+    failed: number;
+    errors: Array<{ title: string; error: string }>;
+  }> {
+    if (!this.llm) {
+      throw new Error(
+        "자동 정리 LLM이 설정되지 않았습니다. Settings Studio에서 먼저 설정해주세요.",
+      );
+    }
+
+    const inboxItems = await this.listInbox(limit);
+    let enriched = 0;
+    let failed = 0;
+    const errors: Array<{ title: string; error: string }> = [];
+
+    for (const item of inboxItems) {
+      try {
+        await this.enrichItem(item.id);
+        enriched++;
+      } catch (err) {
+        failed++;
+        errors.push({
+          title: item.title,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    return {
+      total: inboxItems.length,
+      enriched,
+      failed,
+      errors,
+    };
   }
 }

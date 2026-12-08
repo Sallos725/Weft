@@ -16,6 +16,11 @@ import {
   type EmbeddingProvider,
 } from "../providers/embedding.js";
 import {
+  createLlmProviderFromSettings,
+  extractJsonObject,
+  type LlmProvider,
+} from "../providers/llm.js";
+import {
   createRerankerProviderFromSettings,
   type RerankerProvider,
 } from "../providers/rerank.js";
@@ -41,6 +46,12 @@ export const runtimeSettingsPatchSchema = z.object({
   githubToken: z.string().optional(),
   webReaderFallbackUrl: z.string().optional(),
   webReaderApiKey: z.string().optional(),
+
+  llmProvider: z.enum(["none", "gemini", "openai", "ollama", "custom"]).optional(),
+  llmModel: z.string().optional(),
+  llmBaseUrl: z.string().optional(),
+  llmApiKey: z.string().optional(),
+  autoEnrichOnInbox: z.boolean().optional(),
 });
 
 export interface ProviderTestResult {
@@ -59,6 +70,7 @@ export class RuntimeSettingsManager {
 
   private embeddingProvider: EmbeddingProvider;
   private rerankerProvider: RerankerProvider;
+  private llmProvider: LlmProvider | null;
   private ingestor: UrlIngestorRouter;
 
   constructor(db: Database, coreConfig: CoreConfig) {
@@ -67,6 +79,7 @@ export class RuntimeSettingsManager {
     this.current = { ...this.envDefaults };
     this.embeddingProvider = createEmbeddingProviderFromSettings(this.current);
     this.rerankerProvider = createRerankerProviderFromSettings(this.current);
+    this.llmProvider = createLlmProviderFromSettings(this.current);
     this.ingestor = this.buildIngestor(this.current);
   }
 
@@ -81,6 +94,7 @@ export class RuntimeSettingsManager {
   private rebuildProviders(): void {
     this.embeddingProvider = createEmbeddingProviderFromSettings(this.current);
     this.rerankerProvider = createRerankerProviderFromSettings(this.current);
+    this.llmProvider = createLlmProviderFromSettings(this.current);
     this.ingestor = this.buildIngestor(this.current);
   }
 
@@ -137,6 +151,15 @@ export class RuntimeSettingsManager {
         patch.webReaderApiKey !== undefined
           ? patch.webReaderApiKey.trim()
           : base.webReaderApiKey,
+
+      llmProvider: patch.llmProvider ?? base.llmProvider,
+      llmModel: patch.llmModel ?? base.llmModel,
+      llmBaseUrl: patch.llmBaseUrl ?? base.llmBaseUrl,
+      llmApiKey:
+        patch.llmApiKey !== undefined
+          ? patch.llmApiKey.trim()
+          : base.llmApiKey,
+      autoEnrichOnInbox: patch.autoEnrichOnInbox ?? base.autoEnrichOnInbox,
     };
   }
 
@@ -166,8 +189,16 @@ export class RuntimeSettingsManager {
       hasWebReaderApiKey: Boolean(s.webReaderApiKey),
       webReaderApiKeyPreview: maskSecret(s.webReaderApiKey),
 
+      llmProvider: s.llmProvider,
+      llmModel: s.llmModel,
+      llmBaseUrl: s.llmBaseUrl,
+      hasLlmApiKey: Boolean(s.llmApiKey),
+      llmApiKeyPreview: maskSecret(s.llmApiKey),
+      autoEnrichOnInbox: s.autoEnrichOnInbox,
+
       activeEmbeddingProvider: this.embeddingProvider.name,
       activeRerankerProvider: this.rerankerProvider.name,
+      activeLlmProvider: this.llmProvider?.name ?? "none",
       updatedAt: this.updatedAt,
     };
   }
@@ -178,6 +209,14 @@ export class RuntimeSettingsManager {
 
   getRerankerProvider(): RerankerProvider {
     return this.rerankerProvider;
+  }
+
+  getLlmProvider(): LlmProvider | null {
+    return this.llmProvider;
+  }
+
+  isAutoEnrichEnabled(): boolean {
+    return this.current.autoEnrichOnInbox && this.llmProvider !== null;
   }
 
   getIngestor(): UrlIngestorRouter {
@@ -283,6 +322,45 @@ export class RuntimeSettingsManager {
         provider: candidate.rerankerProvider,
         latencyMs: Date.now() - started,
         detail: "리랭커 연결 실패",
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async testLlm(
+    override?: RuntimeSettingsPatch,
+  ): Promise<ProviderTestResult> {
+    const candidate = override
+      ? this.mergeSettings(
+          this.current,
+          runtimeSettingsPatchSchema.parse(override),
+        )
+      : this.current;
+    const started = Date.now();
+    try {
+      const provider = createLlmProviderFromSettings(candidate, {
+        strict: true,
+      });
+      if (!provider) {
+        throw new Error("LLM 프로바이더가 비활성화되어 있습니다.");
+      }
+      const raw = await provider.completeJson(
+        'Respond strictly with JSON: {"status":"ok","lang":"ko"}',
+        "Ping test for Weft knowledge enrichment.",
+      );
+      const parsed = extractJsonObject(raw);
+      return {
+        ok: true,
+        provider: provider.name,
+        latencyMs: Date.now() - started,
+        detail: `JSON 구조화 응답 정상 (${provider.model}, keys: ${Object.keys(parsed).join(", ")})`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        provider: candidate.llmProvider,
+        latencyMs: Date.now() - started,
+        detail: "LLM 연결 실패",
         error: err instanceof Error ? err.message : String(err),
       };
     }

@@ -8,6 +8,7 @@ export * from "./ingestors/router.js";
 export * from "./papers/bibtex.js";
 export * from "./papers/pdf.js";
 export * from "./providers/embedding.js";
+export * from "./providers/llm.js";
 export * from "./providers/rerank.js";
 export * from "./search/rrf.js";
 export * from "./services/knowledge-service.js";
