@@ -268,5 +268,25 @@ describe("embedding & rerank providers", () => {
     const rrk = createRerankerProviderFromSettings(settings, { strict: true });
     expect(emb.name).toBe("jina");
     expect(rrk.name).toBe("jina");
+
+    const voyageSettings = coreConfigToRuntimeSettings(
+      loadCoreConfig({
+        EMBEDDING_PROVIDER: "voyage",
+        RERANKER_PROVIDER: "voyage",
+        VOYAGE_API_KEY: "pa-test-voyage-key",
+      }),
+    );
+    expect(voyageSettings.embeddingBaseUrl).toBe(
+      "https://api.voyageai.com/v1/embeddings",
+    );
+    expect(voyageSettings.rerankerBaseUrl).toBe(
+      "https://api.voyageai.com/v1/rerank",
+    );
+    expect(
+      createEmbeddingProviderFromSettings(voyageSettings, { strict: true }).name,
+    ).toBe("voyage");
+    expect(
+      createRerankerProviderFromSettings(voyageSettings, { strict: true }).name,
+    ).toBe("voyage");
   });
 });

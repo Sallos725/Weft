@@ -2,12 +2,14 @@ export type EmbeddingProviderType =
   | "gemini"
   | "openai"
   | "jina"
+  | "voyage"
   | "ollama"
   | "custom"
   | "mock";
 
 export type RerankerProviderType =
   | "jina"
+  | "voyage"
   | "cohere"
   | "tei"
   | "custom"
@@ -29,6 +31,9 @@ export interface CoreConfig {
   openaiEmbeddingModel: string;
   jinaApiKey?: string;
   jinaEmbeddingModel: string;
+  voyageApiKey?: string;
+  voyageEmbeddingModel: string;
+  voyageRerankModel: string;
   ollamaBaseUrl: string;
   ollamaEmbeddingModel: string;
   rerankerProvider: RerankerProviderType;
@@ -105,6 +110,7 @@ export const DEFAULT_EMBEDDING_ENDPOINTS: Record<EmbeddingProviderType, string> 
   gemini: "https://generativelanguage.googleapis.com/v1beta",
   openai: "https://api.openai.com/v1/embeddings",
   jina: "https://api.jina.ai/v1/embeddings",
+  voyage: "https://api.voyageai.com/v1/embeddings",
   ollama: "http://host.docker.internal:11434",
   custom: "https://api.openai.com/v1/embeddings",
   mock: "",
@@ -114,6 +120,7 @@ export const DEFAULT_EMBEDDING_MODELS: Record<EmbeddingProviderType, string> = {
   gemini: "gemini-embedding-001",
   openai: "text-embedding-3-small",
   jina: "jina-embeddings-v3",
+  voyage: "voyage-3.5",
   ollama: "bge-m3",
   custom: "text-embedding-3-small",
   mock: "deterministic-hash",
@@ -121,6 +128,7 @@ export const DEFAULT_EMBEDDING_MODELS: Record<EmbeddingProviderType, string> = {
 
 export const DEFAULT_RERANK_ENDPOINTS: Record<RerankerProviderType, string> = {
   jina: "https://api.jina.ai/v1/rerank",
+  voyage: "https://api.voyageai.com/v1/rerank",
   cohere: "https://api.cohere.com/v2/rerank",
   tei: "http://host.docker.internal:8081/rerank",
   custom: "https://api.jina.ai/v1/rerank",
@@ -129,6 +137,7 @@ export const DEFAULT_RERANK_ENDPOINTS: Record<RerankerProviderType, string> = {
 
 export const DEFAULT_RERANK_MODELS: Record<RerankerProviderType, string> = {
   jina: "jina-reranker-v2-base-multilingual",
+  voyage: "rerank-2.5",
   cohere: "rerank-v3.5",
   tei: "BAAI/bge-reranker-v2-m3",
   custom: "jina-reranker-v2-base-multilingual",
@@ -168,7 +177,7 @@ export function loadCoreConfig(
     webReaderApiKey: env.WEB_READER_API_KEY || undefined,
     embeddingProvider: parseProvider(
       env.EMBEDDING_PROVIDER,
-      ["gemini", "openai", "jina", "ollama", "custom", "mock"] as const,
+      ["gemini", "openai", "jina", "voyage", "ollama", "custom", "mock"] as const,
       "gemini",
     ),
     embeddingDimensions:
@@ -184,11 +193,14 @@ export function loadCoreConfig(
     openaiEmbeddingModel: env.OPENAI_EMBEDDING_MODEL ?? "text-embedding-3-small",
     jinaApiKey: env.JINA_API_KEY || undefined,
     jinaEmbeddingModel: env.JINA_EMBEDDING_MODEL ?? "jina-embeddings-v3",
+    voyageApiKey: env.VOYAGE_API_KEY || undefined,
+    voyageEmbeddingModel: env.VOYAGE_EMBEDDING_MODEL ?? "voyage-3.5",
+    voyageRerankModel: env.VOYAGE_RERANK_MODEL ?? "rerank-2.5",
     ollamaBaseUrl: env.OLLAMA_BASE_URL ?? "http://localhost:11434",
     ollamaEmbeddingModel: env.OLLAMA_EMBEDDING_MODEL ?? "bge-m3",
     rerankerProvider: parseProvider(
       env.RERANKER_PROVIDER,
-      ["jina", "cohere", "tei", "custom", "none"] as const,
+      ["jina", "voyage", "cohere", "tei", "custom", "none"] as const,
       "jina",
     ),
     rerankerModel: env.RERANKER_MODEL || undefined,
@@ -223,6 +235,11 @@ export function coreConfigToRuntimeSettings(config: CoreConfig): RuntimeSettings
       embeddingBaseUrl ||= DEFAULT_EMBEDDING_ENDPOINTS.jina;
       embeddingApiKey ||= config.jinaApiKey ?? "";
       break;
+    case "voyage":
+      embeddingModel ||= config.voyageEmbeddingModel;
+      embeddingBaseUrl ||= DEFAULT_EMBEDDING_ENDPOINTS.voyage;
+      embeddingApiKey ||= config.voyageApiKey ?? "";
+      break;
     case "ollama":
       embeddingModel ||= config.ollamaEmbeddingModel;
       embeddingBaseUrl ||= config.ollamaBaseUrl;
@@ -246,6 +263,11 @@ export function coreConfigToRuntimeSettings(config: CoreConfig): RuntimeSettings
       rerankerModel ||= config.jinaRerankModel;
       rerankerBaseUrl ||= DEFAULT_RERANK_ENDPOINTS.jina;
       rerankerApiKey ||= config.jinaApiKey ?? "";
+      break;
+    case "voyage":
+      rerankerModel ||= config.voyageRerankModel;
+      rerankerBaseUrl ||= DEFAULT_RERANK_ENDPOINTS.voyage;
+      rerankerApiKey ||= config.voyageApiKey ?? "";
       break;
     case "cohere":
       rerankerModel ||= config.cohereRerankModel;

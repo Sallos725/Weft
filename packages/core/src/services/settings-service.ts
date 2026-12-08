@@ -24,7 +24,7 @@ const SETTINGS_KEY = "runtime_config";
 
 export const runtimeSettingsPatchSchema = z.object({
   embeddingProvider: z
-    .enum(["gemini", "openai", "jina", "ollama", "custom", "mock"])
+    .enum(["gemini", "openai", "jina", "voyage", "ollama", "custom", "mock"])
     .optional(),
   embeddingModel: z.string().optional(),
   embeddingBaseUrl: z.string().optional(),
@@ -32,7 +32,7 @@ export const runtimeSettingsPatchSchema = z.object({
   embeddingDimensions: z.number().int().min(64).max(4096).optional(),
 
   rerankerProvider: z
-    .enum(["jina", "cohere", "tei", "custom", "none"])
+    .enum(["jina", "voyage", "cohere", "tei", "custom", "none"])
     .optional(),
   rerankerModel: z.string().optional(),
   rerankerBaseUrl: z.string().optional(),

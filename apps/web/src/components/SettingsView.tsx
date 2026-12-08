@@ -52,6 +52,22 @@ const EMBEDDING_OPTIONS: ProviderOption<EmbeddingProviderType>[] = [
     needsKey: true,
   },
   {
+    id: "voyage",
+    name: "Voyage AI (MongoDB)",
+    badge: "고정밀 추천",
+    desc: "voyage-3.5 / voyage-4-large · input_type & output_dimension 네이티브 지원",
+    defaultUrl: "https://api.voyageai.com/v1/embeddings",
+    defaultModel: "voyage-3.5",
+    models: [
+      "voyage-4-large",
+      "voyage-3.5",
+      "voyage-3.5-lite",
+      "voyage-code-3",
+      "voyage-multilingual-2",
+    ],
+    needsKey: true,
+  },
+  {
     id: "gemini",
     name: "Google Gemini",
     badge: "무료 티어",
@@ -116,6 +132,16 @@ const RERANKER_OPTIONS: ProviderOption<RerankerProviderType>[] = [
       "jina-reranker-v3",
       "jina-colbert-v2",
     ],
+    needsKey: true,
+  },
+  {
+    id: "voyage",
+    name: "Voyage Rerank",
+    badge: "고정밀 API",
+    desc: "rerank-2.5 / rerank-3 · Voyage AI 네이티브 리랭크 (top_k / data 응답)",
+    defaultUrl: "https://api.voyageai.com/v1/rerank",
+    defaultModel: "rerank-2.5",
+    models: ["rerank-2.5", "rerank-2.5-lite", "rerank-3", "rerank-3-lite"],
     needsKey: true,
   },
   {
@@ -609,6 +635,17 @@ export function SettingsView({
                         Jina 공식 URL
                       </button>
                     )}
+                    {embProvider === "voyage" && (
+                      <button
+                        type="button"
+                        className="ghost-link-btn"
+                        onClick={() =>
+                          setEmbBaseUrl("https://api.voyageai.com/v1/embeddings")
+                        }
+                      >
+                        Voyage 공식 URL
+                      </button>
+                    )}
                   </div>
                   <input
                     id="emb-url"
@@ -829,6 +866,17 @@ export function SettingsView({
                         }
                       >
                         Jina 공식 URL
+                      </button>
+                    )}
+                    {rrkProvider === "voyage" && (
+                      <button
+                        type="button"
+                        className="ghost-link-btn"
+                        onClick={() =>
+                          setRrkBaseUrl("https://api.voyageai.com/v1/rerank")
+                        }
+                      >
+                        Voyage 공식 URL
                       </button>
                     )}
                     {rrkProvider === "cohere" && (

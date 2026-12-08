@@ -108,12 +108,79 @@ export class JinaRerankerProvider implements RerankerProvider {
         relevance_score?: number;
         score?: number;
       }>;
+      data?: Array<{
+        index: number;
+        relevance_score?: number;
+        score?: number;
+      }>;
     };
 
-    return (data.results ?? []).map((item) => ({
+    const items = data.results ?? data.data ?? [];
+    return items.map((item) => ({
       id: documents[item.index].id,
       index: item.index,
       score: item.relevance_score ?? item.score ?? 0,
+    }));
+  }
+}
+
+export class VoyageRerankerProvider implements RerankerProvider {
+  readonly name = "voyage";
+  private readonly apiKey: string;
+  private readonly model: string;
+  private readonly endpoint: string;
+
+  constructor(
+    apiKey: string,
+    model: string,
+    baseUrl = DEFAULT_RERANK_ENDPOINTS.voyage,
+  ) {
+    this.apiKey = apiKey;
+    this.model = model || DEFAULT_RERANK_MODELS.voyage;
+    this.endpoint = resolveEndpoint(
+      baseUrl || DEFAULT_RERANK_ENDPOINTS.voyage,
+      "/rerank",
+    );
+  }
+
+  async rerank(
+    query: string,
+    documents: RerankDocument[],
+    topN: number,
+  ): Promise<RerankItem[]> {
+    if (documents.length === 0) return [];
+    const res = await fetch(this.endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${this.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: this.model,
+        query,
+        top_k: Math.min(topN, documents.length),
+        documents: documents.map((d) => d.text),
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      throw new Error(
+        `Voyage rerank failed (${res.status}): ${errBody.slice(0, 300)}`,
+      );
+    }
+
+    const data = (await res.json()) as {
+      data?: Array<{ index: number; relevance_score: number }>;
+      results?: Array<{ index: number; relevance_score: number }>;
+    };
+
+    const items = data.data ?? data.results ?? [];
+    return items.map((item) => ({
+      id: documents[item.index].id,
+      index: item.index,
+      score: item.relevance_score,
     }));
   }
 }
@@ -258,6 +325,13 @@ export function createRerankerProviderFromSettings(
         rerankerModel,
         rerankerBaseUrl,
         "jina",
+      );
+    case "voyage":
+      if (!rerankerApiKey) return missingKey("Voyage");
+      return new VoyageRerankerProvider(
+        rerankerApiKey,
+        rerankerModel,
+        rerankerBaseUrl,
       );
     case "cohere":
       if (!rerankerApiKey) return missingKey("Cohere");

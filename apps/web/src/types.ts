@@ -30,12 +30,14 @@ export type EmbeddingProviderType =
   | "gemini"
   | "openai"
   | "jina"
+  | "voyage"
   | "ollama"
   | "custom"
   | "mock";
 
 export type RerankerProviderType =
   | "jina"
+  | "voyage"
   | "cohere"
   | "tei"
   | "custom"
