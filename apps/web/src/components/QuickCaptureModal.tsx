@@ -58,7 +58,7 @@ interface QuickCaptureModalProps {
   initialWhy?: string;
   initialMode?: CaptureMode;
   onClose: () => void;
-  onSaved: (message: string) => void;
+  onSaved: (message: string, backgroundEnrichQueued?: boolean) => void;
   onError: (msg: string) => void;
 }
 
@@ -135,29 +135,32 @@ export function QuickCaptureModal({
     setSubmitting(true);
     try {
       if (mode === "url") {
-        const { item } = await api.addInbox({
+        const res = await api.addInbox({
           url: url.trim(),
           whyInteresting: why.trim(),
           tags,
         });
-        onSaved(item.title);
+        onSaved(res.item.title, res.backgroundEnrichQueued);
       } else if (mode === "note") {
-        const { item } = await api.addInbox({
+        const res = await api.addInbox({
           kind: "note",
           title: title.trim() || "Quick Note",
           whyInteresting: why.trim(),
           notes: why.trim(),
           tags,
         });
-        onSaved(item.title);
+        onSaved(res.item.title, res.backgroundEnrichQueued);
       } else if (mode === "pdf" && pdfFile) {
-        const { item } = await api.uploadPdf({
+        const res = await api.uploadPdf({
           file: pdfFile,
           title: title.trim() || undefined,
           whyInteresting: why.trim(),
           tags: tagsText,
         });
-        onSaved(`${item.title} (PDF 아카이브 완료)`);
+        onSaved(
+          `${res.item.title} (PDF 아카이브 완료)`,
+          res.backgroundEnrichQueued,
+        );
       } else if (mode === "bibtex") {
         const res = await api.importBibtex({
           bibtex: bibtex.trim(),
@@ -166,6 +169,7 @@ export function QuickCaptureModal({
         });
         onSaved(
           `BibTeX ${res.imported.length}/${res.parsed}건 임포트 완료`,
+          res.backgroundEnrichQueued,
         );
       }
       onClose();

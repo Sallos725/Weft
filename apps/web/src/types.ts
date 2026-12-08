@@ -43,6 +43,13 @@ export type RerankerProviderType =
   | "custom"
   | "none";
 
+export type LlmProviderType =
+  | "none"
+  | "gemini"
+  | "openai"
+  | "ollama"
+  | "custom";
+
 export interface ItemMetadata {
   fullName?: string;
   stars?: number;
@@ -159,6 +166,9 @@ export interface HealthInfo {
   embeddingModel: string;
   rerankerProvider: string;
   rerankerModel: string;
+  llmProvider: string;
+  llmModel: string;
+  autoEnrichOnInbox: boolean;
   readerFallbackEnabled: boolean;
   authEnabled: boolean;
 }
@@ -183,8 +193,16 @@ export interface MaskedRuntimeSettings {
   hasWebReaderApiKey: boolean;
   webReaderApiKeyPreview: string;
 
+  llmProvider: LlmProviderType;
+  llmModel: string;
+  llmBaseUrl: string;
+  hasLlmApiKey: boolean;
+  llmApiKeyPreview: string;
+  autoEnrichOnInbox: boolean;
+
   activeEmbeddingProvider: string;
   activeRerankerProvider: string;
+  activeLlmProvider: string;
   updatedAt: string | null;
 }
 
@@ -201,6 +219,11 @@ export interface RuntimeSettingsPatch {
   githubToken?: string;
   webReaderFallbackUrl?: string;
   webReaderApiKey?: string;
+  llmProvider?: LlmProviderType;
+  llmModel?: string;
+  llmBaseUrl?: string;
+  llmApiKey?: string;
+  autoEnrichOnInbox?: boolean;
 }
 
 export interface ProviderTestResult {

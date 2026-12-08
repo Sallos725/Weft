@@ -70,6 +70,12 @@ export const api = {
       body: JSON.stringify(override ?? {}),
     }),
 
+  testLlm: (override?: RuntimeSettingsPatch) =>
+    apiFetch<ProviderTestResult>("/api/settings/test-llm", {
+      method: "POST",
+      body: JSON.stringify(override ?? {}),
+    }),
+
   reindexAll: () =>
     apiFetch<ReindexResult>("/api/settings/reindex", {
       method: "POST",
@@ -99,10 +105,13 @@ export const api = {
     notes?: string;
     tags?: string[];
   }) =>
-    apiFetch<{ item: ItemDetail }>("/api/items/inbox", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    apiFetch<{ item: ItemDetail; backgroundEnrichQueued?: boolean }>(
+      "/api/items/inbox",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
 
   importBibtex: (payload: {
     bibtex: string;
@@ -113,6 +122,7 @@ export const api = {
       parsed: number;
       imported: ItemDetail[];
       errors: Array<{ key: string; error: string }>;
+      backgroundEnrichQueued?: boolean;
     }>("/api/items/bibtex", {
       method: "POST",
       body: JSON.stringify(payload),
@@ -123,7 +133,7 @@ export const api = {
     title?: string;
     whyInteresting?: string;
     tags?: string;
-  }): Promise<{ item: ItemDetail }> => {
+  }): Promise<{ item: ItemDetail; backgroundEnrichQueued?: boolean }> => {
     const form = new FormData();
     form.append("file", payload.file);
     if (payload.title) form.append("title", payload.title);
@@ -144,8 +154,32 @@ export const api = {
       const body = await res.json().catch(() => ({ error: res.statusText }));
       throw new Error(body.error ?? `Upload failed (${res.status})`);
     }
-    return (await res.json()) as { item: ItemDetail };
+    return (await res.json()) as {
+      item: ItemDetail;
+      backgroundEnrichQueued?: boolean;
+    };
   },
+
+  enrichItem: (id: string) =>
+    apiFetch<{
+      item: ItemDetail;
+      linkedRelations: number;
+      provider: string;
+      model: string;
+    }>(`/api/items/${encodeURIComponent(id)}/enrich`, {
+      method: "POST",
+    }),
+
+  enrichInboxBatch: (limit = 10) =>
+    apiFetch<{
+      total: number;
+      enriched: number;
+      failed: number;
+      errors: Array<{ title: string; error: string }>;
+    }>("/api/items/inbox/enrich", {
+      method: "POST",
+      body: JSON.stringify({ limit }),
+    }),
 
   getItemBibtex: (id: string) =>
     apiFetch<{ bibtex: string }>(

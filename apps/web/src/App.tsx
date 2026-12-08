@@ -8,6 +8,7 @@ import {
   LayoutGrid,
   Link2,
   List,
+  Loader2,
   Menu,
   Moon,
   Network,
@@ -104,6 +105,7 @@ export function App() {
     useState<BeforeInstallPromptEvent | null>(null);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [batchEnriching, setBatchEnriching] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [showTopBtn, setShowTopBtn] = useState(false);
 
@@ -356,6 +358,36 @@ export function App() {
     setInstallPrompt(null);
   };
 
+  const handleEnrichInboxBatch = async () => {
+    if (health && health.llmProvider === "none") {
+      notify(
+        "info",
+        "자동 정리 LLM이 아직 설정되지 않았습니다",
+        "설정 → 자동 정리 LLM에서 Gemini/Ollama/OpenAI 등을 연결해주세요.",
+      );
+      navigateTo("settings");
+      return;
+    }
+    setBatchEnriching(true);
+    try {
+      const res = await api.enrichInboxBatch(10);
+      notify(
+        "success",
+        `Inbox AI 정리 완료 (${res.enriched}/${res.total}건)`,
+        res.failed > 0 ? `${res.failed}건 실패` : undefined,
+      );
+      await refreshData(true);
+    } catch (err) {
+      notify(
+        "error",
+        "Inbox 일괄 정리 실패",
+        err instanceof Error ? err.message : undefined,
+      );
+    } finally {
+      setBatchEnriching(false);
+    }
+  };
+
   const engineNeedsSetup =
     health !== null &&
     (health.embeddingProvider === "mock" || health.rerankerProvider === "none");
@@ -526,6 +558,12 @@ export function App() {
                   className={`mini-dot ${health.rerankerProvider === "none" ? "idle" : "ok"}`}
                 />
                 <span>Rerank: {health.rerankerProvider}</span>
+              </div>
+              <div className="engine-status-line">
+                <span
+                  className={`mini-dot ${health.llmProvider === "none" ? "idle" : "ok"}`}
+                />
+                <span>LLM: {health.llmProvider}</span>
               </div>
             </button>
           )}
@@ -705,15 +743,34 @@ export function App() {
                   </p>
                 </div>
 
-                {hasActiveFilters && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={clearFilters}
-                  >
-                    <X size={13} /> 필터 초기화
-                  </button>
-                )}
+                <div className="btn-group">
+                  {view === "inbox" && inboxCount > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={batchEnriching}
+                      onClick={() => void handleEnrichInboxBatch()}
+                    >
+                      {batchEnriching ? (
+                        <Loader2 size={13} className="spin" />
+                      ) : (
+                        <Sparkles size={13} />
+                      )}
+                      {batchEnriching
+                        ? "AI 정리 중..."
+                        : `Inbox 일괄 AI 정리 (${Math.min(inboxCount, 10)})`}
+                    </button>
+                  )}
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={clearFilters}
+                    >
+                      <X size={13} /> 필터 초기화
+                    </button>
+                  )}
+                </div>
               </div>
 
               {loading && displayedCards.length === 0 ? (
@@ -954,9 +1011,18 @@ export function App() {
           initialUrl={capturePresetUrl}
           initialWhy={capturePresetWhy}
           onClose={() => setCaptureOpen(false)}
-          onSaved={(savedTitle) => {
-            notify("success", "아카이브 Inbox에 저장했습니다", savedTitle);
+          onSaved={(savedTitle, queued) => {
+            notify(
+              "success",
+              queued
+                ? "저장 완료 · 백그라운드 AI 정리 시작"
+                : "Weft Inbox에 저장했습니다",
+              savedTitle,
+            );
             void refreshData(true);
+            if (queued) {
+              setTimeout(() => void refreshData(true), 5500);
+            }
           }}
           onError={(msg) => notify("error", "저장 실패", msg)}
         />

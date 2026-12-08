@@ -1,6 +1,7 @@
 import {
   Activity,
   BookmarkPlus,
+  Bot,
   Check,
   CheckCircle2,
   Copy,
@@ -22,6 +23,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, getSavedToken, setSavedToken } from "../api";
 import type {
   EmbeddingProviderType,
+  LlmProviderType,
   MaskedRuntimeSettings,
   ProviderTestResult,
   ReindexResult,
@@ -186,6 +188,63 @@ const RERANKER_OPTIONS: ProviderOption<RerankerProviderType>[] = [
   },
 ];
 
+const LLM_OPTIONS: ProviderOption<LlmProviderType>[] = [
+  {
+    id: "none",
+    name: "Disabled (MCP 위임만)",
+    badge: "기본 · 비용 0원",
+    desc: "서버 LLM 미사용 · AI 채팅(MCP)으로만 정리",
+    defaultUrl: "",
+    defaultModel: "",
+    models: [],
+    needsKey: false,
+  },
+  {
+    id: "gemini",
+    name: "Google Gemini",
+    badge: "빠르고 저렴",
+    desc: "gemini-2.5-flash · 한국어 요약·I/O 추출 품질 최상",
+    defaultUrl: "https://generativelanguage.googleapis.com/v1beta",
+    defaultModel: "gemini-2.5-flash",
+    models: ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"],
+    needsKey: true,
+  },
+  {
+    id: "ollama",
+    name: "Ollama (Local)",
+    badge: "무료 / 로컬",
+    desc: "호스트 Ollama로 완전 무료 백그라운드 자동 정리",
+    defaultUrl: "http://host.docker.internal:11434",
+    defaultModel: "qwen3:8b",
+    models: ["qwen3:8b", "gemma3:12b", "llama3.1:8b"],
+    needsKey: false,
+  },
+  {
+    id: "openai",
+    name: "OpenAI",
+    badge: "표준 API",
+    desc: "gpt-4.1-mini / gpt-4o-mini · 안정적인 JSON 구조화",
+    defaultUrl: "https://api.openai.com/v1/chat/completions",
+    defaultModel: "gpt-4.1-mini",
+    models: ["gpt-4.1-mini", "gpt-4.1-nano", "gpt-4o-mini"],
+    needsKey: true,
+  },
+  {
+    id: "custom",
+    name: "Custom OpenAI-Compatible",
+    badge: "OpenRouter / LiteLLM",
+    desc: "OpenRouter, LiteLLM, vLLM, 사설 호환 Chat Completions 엔드포인트",
+    defaultUrl: "https://openrouter.ai/api/v1/chat/completions",
+    defaultModel: "google/gemini-2.5-flash",
+    models: [
+      "google/gemini-2.5-flash",
+      "anthropic/claude-3.5-haiku",
+      "openai/gpt-4.1-mini",
+    ],
+    needsKey: false,
+  },
+];
+
 interface SettingsViewProps {
   onSettingsUpdated: () => void;
   onNotify: (
@@ -228,6 +287,15 @@ export function SettingsView({
   const [clearReaderKey, setClearReaderKey] = useState(false);
   const [showReaderKey, setShowReaderKey] = useState(false);
 
+  // LLM Auto-Enrichment form state
+  const [llmProvider, setLlmProvider] = useState<LlmProviderType>("none");
+  const [llmBaseUrl, setLlmBaseUrl] = useState("");
+  const [llmModel, setLlmModel] = useState("");
+  const [llmApiKey, setLlmApiKey] = useState("");
+  const [clearLlmKey, setClearLlmKey] = useState(false);
+  const [showLlmKey, setShowLlmKey] = useState(false);
+  const [autoEnrich, setAutoEnrich] = useState(true);
+
   // Browser Bearer token & origin for MCP / Bookmarklet
   const [clientToken, setClientToken] = useState(() => getSavedToken());
   const [showClientToken, setShowClientToken] = useState(false);
@@ -243,6 +311,10 @@ export function SettingsView({
   );
   const [testingRrk, setTestingRrk] = useState(false);
   const [rrkTestResult, setRrkTestResult] = useState<ProviderTestResult | null>(
+    null,
+  );
+  const [testingLlm, setTestingLlm] = useState(false);
+  const [llmTestResult, setLlmTestResult] = useState<ProviderTestResult | null>(
     null,
   );
   const [reindexing, setReindexing] = useState(false);
@@ -267,6 +339,13 @@ export function SettingsView({
     setReaderUrl(s.webReaderFallbackUrl);
     setReaderApiKey("");
     setClearReaderKey(false);
+
+    setLlmProvider(s.llmProvider);
+    setLlmBaseUrl(s.llmBaseUrl);
+    setLlmModel(s.llmModel);
+    setLlmApiKey("");
+    setClearLlmKey(false);
+    setAutoEnrich(s.autoEnrichOnInbox);
   };
 
   useEffect(() => {
@@ -288,6 +367,8 @@ export function SettingsView({
     EMBEDDING_OPTIONS.find((o) => o.id === embProvider) ?? EMBEDDING_OPTIONS[0];
   const currentRrkMeta =
     RERANKER_OPTIONS.find((o) => o.id === rrkProvider) ?? RERANKER_OPTIONS[0];
+  const currentLlmMeta =
+    LLM_OPTIONS.find((o) => o.id === llmProvider) ?? LLM_OPTIONS[0];
 
   const handleSelectEmbProvider = (next: EmbeddingProviderType) => {
     setEmbProvider(next);
@@ -309,6 +390,16 @@ export function SettingsView({
     setRrkTestResult(null);
   };
 
+  const handleSelectLlmProvider = (next: LlmProviderType) => {
+    setLlmProvider(next);
+    const meta = LLM_OPTIONS.find((o) => o.id === next);
+    if (meta) {
+      setLlmBaseUrl(meta.defaultUrl);
+      setLlmModel(meta.defaultModel);
+    }
+    setLlmTestResult(null);
+  };
+
   const buildPatch = (): RuntimeSettingsPatch => {
     const patch: RuntimeSettingsPatch = {
       embeddingProvider: embProvider,
@@ -318,6 +409,10 @@ export function SettingsView({
       rerankerBaseUrl: rrkBaseUrl.trim(),
       rerankerModel: rrkModel.trim(),
       webReaderFallbackUrl: readerUrl.trim(),
+      llmProvider,
+      llmBaseUrl: llmBaseUrl.trim(),
+      llmModel: llmModel.trim(),
+      autoEnrichOnInbox: autoEnrich,
     };
 
     if (clearEmbKey) patch.embeddingApiKey = "";
@@ -331,6 +426,9 @@ export function SettingsView({
 
     if (clearReaderKey) patch.webReaderApiKey = "";
     else if (readerApiKey.trim()) patch.webReaderApiKey = readerApiKey.trim();
+
+    if (clearLlmKey) patch.llmApiKey = "";
+    else if (llmApiKey.trim()) patch.llmApiKey = llmApiKey.trim();
 
     return patch;
   };
@@ -404,6 +502,31 @@ export function SettingsView({
       });
     } finally {
       setTestingRrk(false);
+    }
+  };
+
+  const handleTestLlm = async () => {
+    setTestingLlm(true);
+    setLlmTestResult(null);
+    try {
+      const patch = buildPatch();
+      const res = await api.testLlm({
+        llmProvider: patch.llmProvider,
+        llmBaseUrl: patch.llmBaseUrl,
+        llmModel: patch.llmModel,
+        llmApiKey: patch.llmApiKey,
+      });
+      setLlmTestResult(res);
+    } catch (err) {
+      setLlmTestResult({
+        ok: false,
+        provider: llmProvider,
+        latencyMs: 0,
+        detail: "테스트 요청 오류",
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTestingLlm(false);
     }
   };
 
@@ -534,6 +657,9 @@ export function SettingsView({
           <a href="#sec-rerank" className="toc-link">
             <Activity size={14} /> 리랭커 엔진
           </a>
+          <a href="#sec-llm" className="toc-link">
+            <Bot size={14} /> 자동 정리 LLM
+          </a>
           <a href="#sec-sources" className="toc-link">
             <Globe size={14} /> Jina Reader & GitHub
           </a>
@@ -558,6 +684,14 @@ export function SettingsView({
                   className={`status-dot-label ${loaded.activeRerankerProvider === "none" ? "idle" : "ok"}`}
                 >
                   {loaded.activeRerankerProvider}
+                </span>
+              </div>
+              <div className="summary-row">
+                <span>Auto LLM</span>
+                <span
+                  className={`status-dot-label ${loaded.activeLlmProvider === "none" ? "idle" : "ok"}`}
+                >
+                  {loaded.activeLlmProvider}
                 </span>
               </div>
               <div className="summary-row">
@@ -1028,12 +1162,233 @@ export function SettingsView({
             )}
           </section>
 
-          {/* 3. JINA READER & GITHUB */}
+          {/* 3. OPTIONAL BACKGROUND LLM */}
+          <section id="sec-llm" className="settings-card">
+            <div className="settings-card-head">
+              <div>
+                <h2>
+                  <Bot size={17} /> 3. 자동 정리 LLM (Optional Background
+                  Enrichment)
+                </h2>
+                <p className="muted-sm">
+                  링크·PDF만 빠르게 던져둬도 백그라운드에서 한국어 요약 · 핵심
+                  기능 · I/O · 태그 · 기존 아카이브와의 관계를 자동 정리합니다.
+                </p>
+              </div>
+              <span
+                className={`pill-badge ${loaded?.activeLlmProvider === "none" ? "badge-idle" : "badge-ok"}`}
+              >
+                활성: {loaded?.activeLlmProvider ?? "none"}
+              </span>
+            </div>
+
+            <div className="provider-grid">
+              {LLM_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`provider-card ${llmProvider === opt.id ? "selected" : ""}`}
+                  onClick={() => handleSelectLlmProvider(opt.id)}
+                >
+                  <div className="provider-card-top">
+                    <span className="provider-name">{opt.name}</span>
+                    <span className="provider-tag">{opt.badge}</span>
+                  </div>
+                  <p className="provider-desc">{opt.desc}</p>
+                </button>
+              ))}
+            </div>
+
+            {llmProvider !== "none" && (
+              <div className="settings-fields">
+                <div className="field">
+                  <div className="field-label-row">
+                    <label htmlFor="llm-url">Endpoint URL</label>
+                    {llmProvider === "ollama" && (
+                      <button
+                        type="button"
+                        className="ghost-link-btn"
+                        onClick={() =>
+                          setLlmBaseUrl("http://host.docker.internal:11434")
+                        }
+                      >
+                        호스트 Ollama 프리셋
+                      </button>
+                    )}
+                    {llmProvider === "custom" && (
+                      <button
+                        type="button"
+                        className="ghost-link-btn"
+                        onClick={() =>
+                          setLlmBaseUrl(
+                            "https://openrouter.ai/api/v1/chat/completions",
+                          )
+                        }
+                      >
+                        OpenRouter 프리셋
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    id="llm-url"
+                    className="mono-input"
+                    value={llmBaseUrl}
+                    onChange={(e) => setLlmBaseUrl(e.target.value)}
+                    placeholder={currentLlmMeta.defaultUrl}
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="llm-model">Model Name</label>
+                  <input
+                    id="llm-model"
+                    className="mono-input"
+                    value={llmModel}
+                    onChange={(e) => setLlmModel(e.target.value)}
+                    placeholder={currentLlmMeta.defaultModel}
+                  />
+                  {currentLlmMeta.models.length > 0 && (
+                    <div className="preset-chips">
+                      {currentLlmMeta.models.map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          className={`preset-chip ${llmModel === m ? "active" : ""}`}
+                          onClick={() => setLlmModel(m)}
+                        >
+                          {m}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="field">
+                  <div className="field-label-row">
+                    <label htmlFor="llm-key">
+                      API Key{" "}
+                      {!currentLlmMeta.needsKey && (
+                        <span className="muted-xs">(선택)</span>
+                      )}
+                    </label>
+                    {loaded?.hasLlmApiKey && !clearLlmKey && (
+                      <span className="saved-key-badge">
+                        저장됨: {loaded.llmApiKeyPreview}
+                      </span>
+                    )}
+                    {clearLlmKey && (
+                      <span className="saved-key-badge cleared">
+                        저장 시 키 삭제 예정
+                      </span>
+                    )}
+                  </div>
+                  <div className="secret-input-row">
+                    <input
+                      id="llm-key"
+                      type={showLlmKey ? "text" : "password"}
+                      className="mono-input"
+                      value={llmApiKey}
+                      onChange={(e) => {
+                        setLlmApiKey(e.target.value);
+                        setClearLlmKey(false);
+                      }}
+                      placeholder={
+                        loaded?.hasLlmApiKey
+                          ? "비워두면 기존 키 유지 · 변경 시 새 키 입력"
+                          : "API 키 입력 (Ollama 로컬은 비워둬도 됨)"
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon"
+                      onClick={() => setShowLlmKey((v) => !v)}
+                    >
+                      {showLlmKey ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                    {loaded?.hasLlmApiKey && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-icon"
+                        onClick={() => {
+                          setLlmApiKey("");
+                          setClearLlmKey(true);
+                        }}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="auto-enrich-row">
+                  <div>
+                    <div className="summary-label">
+                      Inbox 등록 시 백그라운드 자동 정리
+                    </div>
+                    <p className="muted-xs" style={{ margin: "2px 0 0" }}>
+                      PWA 공유 · Bookmarklet · PDF 업로드 직후 대기 시간 없이
+                      백그라운드에서 자동 정리합니다. (직접 쓴 메모는 보존)
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className={`rerank-switch ${autoEnrich ? "on" : "off"}`}
+                    onClick={() => setAutoEnrich((v) => !v)}
+                    aria-pressed={autoEnrich}
+                  >
+                    <span className="switch-dot" />
+                    <span>자동 정리: {autoEnrich ? "ON" : "OFF"}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="settings-card-footer">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={testingLlm || llmProvider === "none"}
+                onClick={() => void handleTestLlm()}
+              >
+                {testingLlm ? (
+                  <Loader2 size={14} className="spin" />
+                ) : (
+                  <Bot size={14} />
+                )}
+                LLM 연결 테스트
+              </button>
+              <span className="muted-xs">
+                JSON 구조화 출력 응답과 지연시간을 검증합니다.
+              </span>
+            </div>
+
+            {llmTestResult && (
+              <div
+                className={`test-banner ${llmTestResult.ok ? "ok" : "error"}`}
+              >
+                {llmTestResult.ok ? (
+                  <CheckCircle2 size={16} />
+                ) : (
+                  <XCircle size={16} />
+                )}
+                <div>
+                  <strong>
+                    {llmTestResult.detail} ({llmTestResult.latencyMs}ms)
+                  </strong>
+                  {llmTestResult.error && (
+                    <div className="test-error-msg">{llmTestResult.error}</div>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* 4. JINA READER & GITHUB */}
           <section id="sec-sources" className="settings-card">
             <div className="settings-card-head">
               <div>
                 <h2>
-                  <Globe size={17} /> 3. Jina Reader & GitHub 소스 수집
+                  <Globe size={17} /> 4. Jina Reader & GitHub 소스 수집
                 </h2>
                 <p className="muted-sm">
                   일반 웹은 Mozilla Readability로 즉시 추출하고, SPA·X/트윗처럼
@@ -1181,7 +1536,7 @@ export function SettingsView({
             <div className="settings-card-head">
               <div>
                 <h2>
-                  <Terminal size={17} /> 4. 원격 MCP · Bookmarklet · 브라우저 인증
+                  <Terminal size={17} /> 5. 원격 MCP · Bookmarklet · 브라우저 인증
                 </h2>
                 <p className="muted-sm">
                   AI 클라이언트(Claude, Cursor, Antigravity)와 브라우저 북마크바를

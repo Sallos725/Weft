@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Save,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -78,6 +79,7 @@ export function ItemDetailDrawer({
   const [drawerTab, setDrawerTab] = useState<"edit" | "relations">("edit");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [enriching, setEnriching] = useState(false);
 
   const [kind, setKind] = useState<ItemKind>("bookmark");
   const [title, setTitle] = useState("");
@@ -183,6 +185,35 @@ export function ItemDetailDrawer({
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleEnrich = async () => {
+    if (!detail) return;
+    setEnriching(true);
+    try {
+      const res = await api.enrichItem(detail.id);
+      setDetail(res.item);
+      setStatus(res.item.status);
+      setSummary(res.item.summary);
+      setIntegrationIdeas(res.item.integrationIdeas);
+      setInputsText(res.item.inputs.join(", "));
+      setOutputsText(res.item.outputs.join(", "));
+      setTagsText(res.item.tags.join(", "));
+      onChanged();
+      onNotify(
+        "success",
+        "AI 자동 정리 완료",
+        `${res.provider} (${res.model})${res.linkedRelations > 0 ? ` · 관계 ${res.linkedRelations}건 연결` : ""}`,
+      );
+    } catch (err) {
+      onNotify(
+        "error",
+        "AI 정리 실패",
+        err instanceof Error ? err.message : undefined,
+      );
+    } finally {
+      setEnriching(false);
     }
   };
 
@@ -691,11 +722,24 @@ export function ItemDetailDrawer({
               <Trash2 size={14} /> 삭제
             </button>
             <div className="btn-group">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={saving || enriching}
+                onClick={() => void handleEnrich()}
+              >
+                {enriching ? (
+                  <Loader2 size={14} className="spin" />
+                ) : (
+                  <Sparkles size={14} />
+                )}
+                {enriching ? "AI 분석 중..." : "AI 자동 정리"}
+              </button>
               {detail.url && (
                 <button
                   type="button"
                   className="btn btn-secondary"
-                  disabled={saving}
+                  disabled={saving || enriching}
                   onClick={() => void handleSave(true)}
                 >
                   <RefreshCw size={14} /> 원본 재수집
@@ -704,7 +748,7 @@ export function ItemDetailDrawer({
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={saving}
+                disabled={saving || enriching}
                 onClick={() => void handleSave(false)}
               >
                 {saving ? (
