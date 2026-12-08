@@ -170,4 +170,78 @@ describe("HTTP server auth, settings, and MCP routing", () => {
     expect(toolNames).toContain("search_items");
     expect(toolNames).toContain("suggest_pipeline");
   });
+
+  it("supports stateful MCP initialize session, live GET SSE stream, and clean DELETE", async () => {
+    const app = createApp({
+      service: createMockService(),
+      apiToken: "secret-token",
+      meta: {
+        embeddingProvider: "mock",
+        embeddingModel: "deterministic-hash",
+        rerankerProvider: "none",
+        rerankerModel: "",
+        llmProvider: "none",
+        llmModel: "",
+        autoEnrichOnInbox: true,
+        readerFallbackEnabled: false,
+        authEnabled: true,
+      },
+    });
+
+    // GET /mcp without session returns 405 cleanly
+    const noSessionGet = await app.request("/mcp", {
+      method: "GET",
+      headers: {
+        Authorization: "Bearer secret-token",
+        Accept: "text/event-stream",
+      },
+    });
+    expect(noSessionGet.status).toBe(405);
+
+    // Initialize session via POST /mcp
+    const initRes = await app.request("/mcp", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer secret-token",
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "test-client", version: "1.0.0" },
+        },
+      }),
+    });
+    expect(initRes.status).toBe(200);
+    const sessionId = initRes.headers.get("mcp-session-id");
+    expect(sessionId).toBeTruthy();
+
+    // Open standalone SSE stream with session ID
+    const sseRes = await app.request("/mcp", {
+      method: "GET",
+      headers: {
+        Authorization: "Bearer secret-token",
+        Accept: "text/event-stream",
+        "mcp-session-id": sessionId!,
+      },
+    });
+    expect(sseRes.status).toBe(200);
+    expect(sseRes.headers.get("content-type")).toContain("text/event-stream");
+    await sseRes.body?.cancel();
+
+    // Close session via DELETE /mcp
+    const delRes = await app.request("/mcp", {
+      method: "DELETE",
+      headers: {
+        Authorization: "Bearer secret-token",
+        "mcp-session-id": sessionId!,
+      },
+    });
+    expect(delRes.status).toBe(200);
+  });
 });

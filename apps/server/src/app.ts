@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -21,6 +22,14 @@ const MIME_TYPES: Record<string, string> = {
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
 };
+
+interface McpSessionEntry {
+  server: ReturnType<typeof createMcpServer>;
+  transport: WebStandardStreamableHTTPServerTransport;
+  lastUsed: number;
+}
+
+const SESSION_TTL_MS = 30 * 60 * 1000;
 
 export interface CreateAppOptions {
   service: KnowledgeService;
@@ -61,6 +70,17 @@ export function createBearerAuthMiddleware(
 
 export function createApp(options: CreateAppOptions): Hono {
   const app = new Hono();
+  const mcpSessions = new Map<string, McpSessionEntry>();
+
+  const pruneStaleSessions = () => {
+    const now = Date.now();
+    for (const [id, entry] of mcpSessions.entries()) {
+      if (now - entry.lastUsed > SESSION_TTL_MS) {
+        mcpSessions.delete(id);
+        void entry.server.close().catch(() => undefined);
+      }
+    }
+  };
 
   app.use(
     "*",
@@ -94,23 +114,122 @@ export function createApp(options: CreateAppOptions): Hono {
   app.use("/mcp", authMiddleware);
   app.use("/api/*", authMiddleware);
 
-  // Remote MCP endpoint (Streamable HTTP, stateless per request)
+  // Remote MCP endpoint (Streamable HTTP: stateful sessions + SSE + stateless fallback)
   app.all("/mcp", async (c) => {
-    const transport = new WebStandardStreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-      enableJsonResponse: true,
-    });
-    const mcpServer = createMcpServer(options.service);
-    await mcpServer.connect(transport);
-    try {
-      return await transport.handleRequest(c.req.raw);
-    } finally {
-      await mcpServer.close().catch(() => undefined);
+    pruneStaleSessions();
+    const method = c.req.method.toUpperCase();
+    const sessionId = c.req.header("mcp-session-id")?.trim();
+
+    if (sessionId) {
+      const existing = mcpSessions.get(sessionId);
+      if (!existing) {
+        return c.json(
+          {
+            jsonrpc: "2.0",
+            error: { code: -32000, message: "Session not found" },
+            id: null,
+          },
+          404,
+        );
+      }
+      existing.lastUsed = Date.now();
+      const res = await existing.transport.handleRequest(c.req.raw);
+      if (method === "DELETE") {
+        mcpSessions.delete(sessionId);
+        await existing.server.close().catch(() => undefined);
+      }
+      return res;
     }
+
+    // No session ID header
+    if (method === "GET") {
+      // Without an active session, explicitly advertise 405 per Streamable HTTP spec
+      // so clients don't retry a disconnected standalone SSE stream in a loop.
+      return c.json(
+        {
+          jsonrpc: "2.0",
+          error: {
+            code: -32000,
+            message: "Method Not Allowed: initialize a session via POST /mcp first",
+          },
+          id: null,
+        },
+        405,
+        { Allow: "POST, DELETE" },
+      );
+    }
+
+    if (method === "POST") {
+      const cloned = c.req.raw.clone();
+      let parsedBody: unknown = null;
+      try {
+        parsedBody = await cloned.json();
+      } catch {
+        parsedBody = null;
+      }
+
+      const isInit =
+        (parsedBody &&
+          typeof parsedBody === "object" &&
+          !Array.isArray(parsedBody) &&
+          (parsedBody as { method?: string }).method === "initialize") ||
+        (Array.isArray(parsedBody) &&
+          parsedBody.some(
+            (m) =>
+              m &&
+              typeof m === "object" &&
+              (m as { method?: string }).method === "initialize",
+          ));
+
+      if (isInit) {
+        const mcpServer = createMcpServer(options.service);
+        const transport = new WebStandardStreamableHTTPServerTransport({
+          sessionIdGenerator: () => randomUUID(),
+          enableJsonResponse: true,
+          onsessioninitialized: (newSessionId) => {
+            mcpSessions.set(newSessionId, {
+              server: mcpServer,
+              transport,
+              lastUsed: Date.now(),
+            });
+          },
+          onsessionclosed: (closedId) => {
+            mcpSessions.delete(closedId);
+          },
+        });
+        await mcpServer.connect(transport);
+        return transport.handleRequest(c.req.raw);
+      }
+
+      // Stateless single-request fallback (e.g. ad-hoc curl tools/list without initialize)
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true,
+      });
+      const mcpServer = createMcpServer(options.service);
+      await mcpServer.connect(transport);
+      try {
+        return await transport.handleRequest(c.req.raw);
+      } finally {
+        await mcpServer.close().catch(() => undefined);
+      }
+    }
+
+    return c.json(
+      {
+        jsonrpc: "2.0",
+        error: { code: -32000, message: "Method Not Allowed" },
+        id: null,
+      },
+      405,
+      { Allow: "POST" },
+    );
   });
 
   const getMeta =
-    typeof options.meta === "function" ? options.meta : () => options.meta as ApiMeta;
+    typeof options.meta === "function"
+      ? options.meta
+      : () => options.meta as ApiMeta;
 
   // REST API for Web Dashboard, Bookmarklet & Mobile Shortcuts
   app.route(
