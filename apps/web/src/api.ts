@@ -5,8 +5,12 @@ import type {
   ItemKind,
   ItemStatus,
   ItemSummary,
+  MaskedRuntimeSettings,
   PipelineSuggestion,
+  ProviderTestResult,
+  ReindexResult,
   RelationType,
+  RuntimeSettingsPatch,
   SearchResult,
 } from "./types";
 
@@ -45,6 +49,32 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => apiFetch<HealthInfo>("/api/health"),
 
+  getSettings: () =>
+    apiFetch<{ settings: MaskedRuntimeSettings }>("/api/settings"),
+
+  updateSettings: (patch: RuntimeSettingsPatch) =>
+    apiFetch<{ settings: MaskedRuntimeSettings }>("/api/settings", {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+
+  testEmbedding: (override?: RuntimeSettingsPatch) =>
+    apiFetch<ProviderTestResult>("/api/settings/test-embedding", {
+      method: "POST",
+      body: JSON.stringify(override ?? {}),
+    }),
+
+  testRerank: (override?: RuntimeSettingsPatch) =>
+    apiFetch<ProviderTestResult>("/api/settings/test-rerank", {
+      method: "POST",
+      body: JSON.stringify(override ?? {}),
+    }),
+
+  reindexAll: () =>
+    apiFetch<ReindexResult>("/api/settings/reindex", {
+      method: "POST",
+    }),
+
   listItems: (params?: {
     kind?: ItemKind | "";
     status?: ItemStatus | "";
@@ -67,6 +97,7 @@ export const api = {
     kind?: ItemKind;
     whyInteresting?: string;
     notes?: string;
+    tags?: string[];
   }) =>
     apiFetch<{ item: ItemDetail }>("/api/items/inbox", {
       method: "POST",
@@ -114,7 +145,7 @@ export const api = {
         useRerank,
         kind: filters?.kind || undefined,
         status: filters?.status || undefined,
-        topK: 15,
+        topK: 20,
       }),
     }),
 

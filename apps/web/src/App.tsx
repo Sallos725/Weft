@@ -1,44 +1,62 @@
 import {
   ArrowRight,
   ArrowUp,
-  BookmarkPlus,
-  BookOpen,
-  KeyRound,
-  Layers,
+  ExternalLink,
+  Hash,
+  Inbox,
+  LayoutGrid,
+  Link2,
+  List,
+  Menu,
+  Moon,
   Network,
   Plus,
   Search,
+  Settings,
+  SlidersHorizontal,
   Sparkles,
-  StickyNote,
+  Sun,
+  X,
 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { api, getSavedToken, setSavedToken } from "./api";
-import { BookmarkletModal } from "./components/BookmarkletModal";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { api } from "./api";
 import { GraphView } from "./components/GraphView";
-import { ItemDetailModal } from "./components/ItemDetailModal";
+import { ItemDetailDrawer } from "./components/ItemDetailDrawer";
+import { KIND_META, KindIcon } from "./components/KindBadge";
+import { PipelineView } from "./components/PipelineView";
+import { QuickCaptureModal } from "./components/QuickCaptureModal";
+import { SettingsView } from "./components/SettingsView";
+import { type ToastMessage, ToastStack } from "./components/Toast";
 import type {
   GraphData,
   HealthInfo,
   ItemKind,
   ItemStatus,
   ItemSummary,
-  PipelineSuggestion,
   SearchResult,
 } from "./types";
 
-type ActiveTab = "archive" | "graph" | "pipeline";
+type ActiveView = "archive" | "inbox" | "graph" | "pipeline" | "settings";
+type LayoutMode = "grid" | "list";
+type ThemeMode = "dark" | "light";
 
-const KIND_TABS: Array<{ value: ItemKind | ""; label: string }> = [
-  { value: "", label: "전체" },
-  { value: "github_repo", label: "GitHub" },
-  { value: "paper", label: "Paper" },
-  { value: "article", label: "Article" },
-  { value: "video", label: "Video" },
-  { value: "bookmark", label: "Bookmark" },
-  { value: "note", label: "Note" },
+const ALL_KINDS: ItemKind[] = [
+  "github_repo",
+  "paper",
+  "article",
+  "video",
+  "bookmark",
+  "note",
 ];
 
-const STATUS_TABS: Array<{ value: ItemStatus | ""; label: string }> = [
+const STATUS_OPTIONS: Array<{ value: ItemStatus | ""; label: string }> = [
   { value: "", label: "모든 상태" },
   { value: "inbox", label: "Inbox" },
   { value: "watching", label: "Watching" },
@@ -48,13 +66,17 @@ const STATUS_TABS: Array<{ value: ItemStatus | ""; label: string }> = [
 ];
 
 export function App() {
-  const [tab, setTab] = useState<ActiveTab>("archive");
-  const [health, setHealth] = useState<HealthInfo | null>(null);
-  const [tokenInput, setTokenInput] = useState(getSavedToken());
-  const [showTokenBox, setShowTokenBox] = useState(false);
-  const [showBookmarklet, setShowBookmarklet] = useState(false);
+  const [view, setView] = useState<ActiveView>("archive");
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>("grid");
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    const saved = localStorage.getItem("repo_subscriber_theme");
+    return saved === "light" ? "light" : "dark";
+  });
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const [items, setItems] = useState<ItemSummary[]>([]);
+  const [health, setHealth] = useState<HealthInfo | null>(null);
+  const [allItems, setAllItems] = useState<ItemSummary[]>([]);
+  const [filteredItems, setFilteredItems] = useState<ItemSummary[]>([]);
   const [allTags, setAllTags] = useState<Array<{ name: string; count: number }>>(
     [],
   );
@@ -66,97 +88,119 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [useRerank, setUseRerank] = useState(true);
   const [searchResults, setSearchResults] = useState<SearchResult[] | null>(null);
+  const [searching, setSearching] = useState(false);
 
-  const [captureMode, setCaptureMode] = useState<"url" | "note">("url");
-  const [quickUrl, setQuickUrl] = useState("");
-  const [quickTitle, setQuickTitle] = useState("");
-  const [quickWhy, setQuickWhy] = useState("");
-  const [submittingInbox, setSubmittingInbox] = useState(false);
-
-  const [pipelineQuery, setPipelineQuery] = useState("");
-  const [pipelineResult, setPipelineResult] = useState<PipelineSuggestion | null>(
-    null,
-  );
-  const [pipelineLoading, setPipelineLoading] = useState(false);
-
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [capturePresetUrl, setCapturePresetUrl] = useState("");
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [showTopBtn, setShowTopBtn] = useState(false);
 
-  const refreshData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [h, itemRes, tagRes, graphRes] = await Promise.all([
-        api.health(),
-        api.listItems({
-          kind: kindFilter,
-          status: statusFilter,
-          tag: tagFilter || undefined,
-        }),
-        api.listTags(),
-        api.getGraph(),
-      ]);
-      setHealth(h);
-      setItems(itemRes.items);
-      setAllTags(tagRes.tags);
-      setGraph(graphRes);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load data");
-    } finally {
-      setLoading(false);
-    }
-  }, [kindFilter, statusFilter, tagFilter]);
+  const mainRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    void refreshData();
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem("repo_subscriber_theme", theme);
+  }, [theme]);
+
+  const notify = useCallback(
+    (
+      tone: "success" | "error" | "info",
+      title: string,
+      description?: string,
+    ) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, tone, title, description }]);
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4000);
+    },
+    [],
+  );
+
+  const effectiveStatus: ItemStatus | "" =
+    view === "inbox" ? "inbox" : statusFilter;
+
+  const refreshData = useCallback(
+    async (preserveScroll = true) => {
+      const prevScroll = preserveScroll ? mainRef.current?.scrollTop ?? 0 : 0;
+      setLoading(true);
+      try {
+        const [h, filteredRes, tagRes, graphRes] = await Promise.all([
+          api.health(),
+          api.listItems({
+            kind: kindFilter,
+            status: effectiveStatus,
+            tag: tagFilter || undefined,
+          }),
+          api.listTags(),
+          api.getGraph(),
+        ]);
+        setHealth(h);
+        setFilteredItems(filteredRes.items);
+        setAllTags(tagRes.tags);
+        setGraph(graphRes);
+        setAllItems(graphRes.nodes);
+
+        if (preserveScroll) {
+          requestAnimationFrame(() => {
+            if (mainRef.current) mainRef.current.scrollTop = prevScroll;
+          });
+        }
+      } catch (err) {
+        notify(
+          "error",
+          "데이터를 불러오지 못했습니다",
+          err instanceof Error ? err.message : undefined,
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [kindFilter, effectiveStatus, tagFilter, notify],
+  );
+
+  useEffect(() => {
+    void refreshData(true);
   }, [refreshData]);
 
+  // Global keyboard shortcuts: Cmd/Ctrl+K or / -> Search, N -> Quick Capture
   useEffect(() => {
-    const onScroll = () => setShowTopBtn(window.scrollY > 360);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const inInput =
+        tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 
-  const handleSaveToken = (e: FormEvent) => {
-    e.preventDefault();
-    setSavedToken(tokenInput);
-    setShowTokenBox(false);
-    void refreshData();
-  };
-
-  const handleQuickAdd = async (e: FormEvent) => {
-    e.preventDefault();
-    if (captureMode === "url" && !quickUrl.trim()) return;
-    if (captureMode === "note" && !quickTitle.trim() && !quickWhy.trim()) return;
-
-    setSubmittingInbox(true);
-    setError(null);
-    try {
-      if (captureMode === "url") {
-        await api.addInbox({
-          url: quickUrl.trim(),
-          whyInteresting: quickWhy.trim(),
-        });
-        setQuickUrl("");
-        setQuickWhy("");
-      } else {
-        await api.addInbox({
-          kind: "note",
-          title: quickTitle.trim() || "Quick Note",
-          whyInteresting: quickWhy.trim(),
-          notes: quickWhy.trim(),
-        });
-        setQuickTitle("");
-        setQuickWhy("");
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (view !== "archive" && view !== "inbox") setView("archive");
+        requestAnimationFrame(() => searchInputRef.current?.focus());
+        return;
       }
-      await refreshData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save item");
-    } finally {
-      setSubmittingInbox(false);
-    }
+
+      if (inInput) return;
+
+      if (e.key === "/") {
+        e.preventDefault();
+        if (view !== "archive" && view !== "inbox") setView("archive");
+        requestAnimationFrame(() => searchInputRef.current?.focus());
+      } else if (e.key.toLowerCase() === "n" && !captureOpen && !selectedItemId) {
+        e.preventDefault();
+        setCapturePresetUrl("");
+        setCaptureOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [view, captureOpen, selectedItemId]);
+
+  const navigateTo = (nextView: ActiveView) => {
+    setView(nextView);
+    setSidebarOpen(false);
+    setSearchResults(null);
+    if (mainRef.current) mainRef.current.scrollTop = 0;
   };
 
   const handleSearch = async (e: FormEvent) => {
@@ -165,37 +209,52 @@ export function App() {
       setSearchResults(null);
       return;
     }
-    setLoading(true);
-    setError(null);
+    setSearching(true);
     try {
       const { results } = await api.search(searchQuery.trim(), useRerank, {
         kind: kindFilter,
-        status: statusFilter,
+        status: effectiveStatus,
       });
       setSearchResults(results);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Search failed");
+      notify(
+        "error",
+        "검색 실패",
+        err instanceof Error ? err.message : undefined,
+      );
     } finally {
-      setLoading(false);
+      setSearching(false);
     }
   };
 
-  const handleSuggestPipeline = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!pipelineQuery.trim()) return;
-    setPipelineLoading(true);
-    setError(null);
-    try {
-      const res = await api.suggestPipeline(pipelineQuery.trim());
-      setPipelineResult(res);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Pipeline suggestion failed",
-      );
-    } finally {
-      setPipelineLoading(false);
+  const kindCounts = useMemo(() => {
+    const counts: Record<ItemKind, number> = {
+      github_repo: 0,
+      paper: 0,
+      article: 0,
+      video: 0,
+      bookmark: 0,
+      note: 0,
+    };
+    for (const item of allItems) {
+      counts[item.kind] = (counts[item.kind] ?? 0) + 1;
     }
-  };
+    return counts;
+  }, [allItems]);
+
+  const inboxCount = useMemo(
+    () => allItems.filter((i) => i.status === "inbox").length,
+    [allItems],
+  );
+
+  const relationCountMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const edge of graph.edges) {
+      map.set(edge.sourceItemId, (map.get(edge.sourceItemId) ?? 0) + 1);
+      map.set(edge.targetItemId, (map.get(edge.targetItemId) ?? 0) + 1);
+    }
+    return map;
+  }, [graph.edges]);
 
   const displayedCards: Array<{
     item: ItemSummary;
@@ -210,439 +269,647 @@ export function App() {
           matchedChannels: r.matchedChannels,
         },
       }))
-    : items.map((item) => ({ item }));
+    : filteredItems.map((item) => ({ item }));
+
+  const hasActiveFilters = Boolean(
+    kindFilter || (view === "archive" && statusFilter) || tagFilter || searchResults,
+  );
+
+  const clearFilters = () => {
+    setKindFilter("");
+    setStatusFilter("");
+    setTagFilter("");
+    setSearchQuery("");
+    setSearchResults(null);
+  };
+
+  const openQuickCapture = (presetUrl = "") => {
+    setCapturePresetUrl(presetUrl);
+    setCaptureOpen(true);
+  };
+
+  const engineNeedsSetup =
+    health !== null &&
+    (health.embeddingProvider === "mock" || health.rerankerProvider === "none");
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <BookOpen size={20} />
-          <span>Repo Subscriber</span>
-          {health && (
-            <span className="chip-static">
-              emb:{health.embeddingProvider} · rrk:{health.rerankerProvider}
-              {health.readerFallbackEnabled ? " · reader:ON" : ""}
-            </span>
+    <div className="workspace-shell">
+      {sidebarOpen && (
+        <div
+          className="mobile-sidebar-backdrop"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
+        <div className="sidebar-brand">
+          <div className="brand-mark">
+            <Sparkles size={15} />
+          </div>
+          <div className="brand-copy">
+            <span className="brand-title">Repo Subscriber</span>
+            <span className="brand-sub">Personal AI Archive</span>
+          </div>
+          <button
+            type="button"
+            className="icon-btn mobile-only"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Close menu"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          className="btn btn-primary sidebar-cta"
+          onClick={() => openQuickCapture()}
+        >
+          <Plus size={15} />
+          <span>새 아이템 캡처</span>
+          <kbd className="kbd-hint">N</kbd>
+        </button>
+
+        <div className="sidebar-scroll">
+          <nav className="sidebar-nav" aria-label="Primary navigation">
+            <button
+              type="button"
+              className={`nav-item ${view === "archive" ? "active" : ""}`}
+              onClick={() => navigateTo("archive")}
+            >
+              <LayoutGrid size={15} />
+              <span>Archive</span>
+              <span className="nav-count">{allItems.length}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`nav-item ${view === "inbox" ? "active" : ""}`}
+              onClick={() => navigateTo("inbox")}
+            >
+              <Inbox size={15} />
+              <span>Inbox</span>
+              {inboxCount > 0 && (
+                <span className="nav-count accent">{inboxCount}</span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className={`nav-item ${view === "graph" ? "active" : ""}`}
+              onClick={() => navigateTo("graph")}
+            >
+              <Network size={15} />
+              <span>Knowledge Graph</span>
+              <span className="nav-count">{graph.edges.length}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`nav-item ${view === "pipeline" ? "active" : ""}`}
+              onClick={() => navigateTo("pipeline")}
+            >
+              <Sparkles size={15} />
+              <span>Pipeline Studio</span>
+            </button>
+          </nav>
+
+          <div className="sidebar-section">
+            <div className="sidebar-section-label">콘텐츠 종류</div>
+            <div className="sidebar-filter-list">
+              {ALL_KINDS.map((kind) => {
+                const active = kindFilter === kind;
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    className={`sidebar-filter-btn ${active ? "active" : ""}`}
+                    onClick={() => {
+                      setKindFilter(active ? "" : kind);
+                      if (view !== "archive" && view !== "inbox") {
+                        setView("archive");
+                      }
+                    }}
+                  >
+                    <span
+                      className="kind-dot"
+                      style={{ backgroundColor: KIND_META[kind].color }}
+                    />
+                    <span>{KIND_META[kind].label}</span>
+                    <span className="nav-count">{kindCounts[kind]}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {allTags.length > 0 && (
+            <div className="sidebar-section">
+              <div className="sidebar-section-label">태그</div>
+              <div className="sidebar-tags">
+                {allTags.slice(0, 14).map((t) => {
+                  const active = tagFilter === t.name;
+                  return (
+                    <button
+                      key={t.name}
+                      type="button"
+                      className={`sidebar-tag-chip ${active ? "active" : ""}`}
+                      onClick={() => {
+                        setTagFilter(active ? "" : t.name);
+                        if (view !== "archive" && view !== "inbox") {
+                          setView("archive");
+                        }
+                      }}
+                    >
+                      <Hash size={10} />
+                      {t.name}
+                      <span className="tag-cnt">{t.count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
         </div>
 
-        <nav className="nav-tabs" aria-label="Main views">
-          <button
-            type="button"
-            className={`nav-tab ${tab === "archive" ? "active" : ""}`}
-            onClick={() => {
-              setTab("archive");
-              window.scrollTo({ top: 0 });
-            }}
-          >
-            <Layers size={15} /> Archive ({items.length})
-          </button>
-          <button
-            type="button"
-            className={`nav-tab ${tab === "graph" ? "active" : ""}`}
-            onClick={() => {
-              setTab("graph");
-              window.scrollTo({ top: 0 });
-            }}
-          >
-            <Network size={15} /> Graph ({graph.edges.length})
-          </button>
-          <button
-            type="button"
-            className={`nav-tab ${tab === "pipeline" ? "active" : ""}`}
-            onClick={() => {
-              setTab("pipeline");
-              window.scrollTo({ top: 0 });
-            }}
-          >
-            <Sparkles size={15} /> Pipeline
-          </button>
-        </nav>
-
-        <div className="topbar-actions">
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setShowBookmarklet(true)}
-          >
-            <BookmarkPlus size={14} /> Bookmarklet
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => setShowTokenBox((v) => !v)}
-          >
-            <KeyRound size={14} /> API Token
-          </button>
-        </div>
-      </header>
-
-      {showTokenBox && (
-        <form className="token-bar" onSubmit={handleSaveToken}>
-          <input
-            type="password"
-            value={tokenInput}
-            onChange={(e) => setTokenInput(e.target.value)}
-            placeholder="Bearer API_TOKEN (서버 인증 사용 시)"
-          />
-          <button type="submit" className="btn btn-primary btn-sm">
-            적용
-          </button>
-        </form>
-      )}
-
-      {error && <div className="alert-error global-alert">{error}</div>}
-
-      <main className="main-content">
-        {tab === "archive" && (
-          <>
-            <form className="quick-add-wrapper" onSubmit={handleQuickAdd}>
-              <div className="capture-mode-switch">
-                <button
-                  type="button"
-                  className={`btn btn-pill ${captureMode === "url" ? "active" : ""}`}
-                  onClick={() => setCaptureMode("url")}
-                >
-                  <Plus size={13} /> URL (GitHub · 논문 · 블로그 · 영상)
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-pill ${captureMode === "note" ? "active" : ""}`}
-                  onClick={() => setCaptureMode("note")}
-                >
-                  <StickyNote size={13} /> 자유 메모 (Note)
-                </button>
-              </div>
-
-              <div className="quick-add-bar">
-                {captureMode === "url" ? (
-                  <input
-                    value={quickUrl}
-                    onChange={(e) => setQuickUrl(e.target.value)}
-                    placeholder="GitHub / arXiv / YouTube / 블로그 URL (예: shitagaki-lab/see-through)"
-                  />
+        <div className="sidebar-footer">
+          {health && (
+            <button
+              type="button"
+              className={`engine-status-card ${engineNeedsSetup ? "needs-setup" : ""}`}
+              onClick={() => navigateTo("settings")}
+            >
+              <div className="engine-status-head">
+                <span>AI 엔진 상태</span>
+                {engineNeedsSetup ? (
+                  <span className="setup-badge">설정 필요</span>
                 ) : (
-                  <input
-                    value={quickTitle}
-                    onChange={(e) => setQuickTitle(e.target.value)}
-                    placeholder="메모 제목 (예: Live2D 자동화 파이프라인 아이디어)"
-                  />
+                  <span className="ready-badge">Active</span>
                 )}
-                <input
-                  value={quickWhy}
-                  onChange={(e) => setQuickWhy(e.target.value)}
-                  placeholder={
-                    captureMode === "url"
-                      ? "왜 재밌었는지 한 줄 메모 (선택)"
-                      : "메모 내용 (나중에 다른 레포·글과 그래프로 연결 가능)"
-                  }
-                />
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={
-                    submittingInbox ||
-                    (captureMode === "url"
-                      ? !quickUrl.trim()
-                      : !quickTitle.trim() && !quickWhy.trim())
-                  }
-                >
-                  <Plus size={15} /> {captureMode === "url" ? "Inbox 추가" : "메모 저장"}
-                </button>
               </div>
-            </form>
+              <div className="engine-status-line">
+                <span
+                  className={`mini-dot ${health.embeddingProvider === "mock" ? "warn" : "ok"}`}
+                />
+                <span>Emb: {health.embeddingProvider}</span>
+              </div>
+              <div className="engine-status-line">
+                <span
+                  className={`mini-dot ${health.rerankerProvider === "none" ? "idle" : "ok"}`}
+                />
+                <span>Rerank: {health.rerankerProvider}</span>
+              </div>
+            </button>
+          )}
 
-            <section className="search-controls">
-              <form className="search-form" onSubmit={handleSearch}>
-                <Search size={16} className="search-icon" />
+          <div className="sidebar-bottom-row">
+            <button
+              type="button"
+              className={`nav-item compact ${view === "settings" ? "active" : ""}`}
+              onClick={() => navigateTo("settings")}
+            >
+              <Settings size={15} />
+              <span>설정</span>
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs theme-toggle-btn"
+              onClick={() =>
+                setTheme((prev) => (prev === "dark" ? "light" : "dark"))
+              }
+              title="다크/라이트 테마 전환"
+            >
+              {theme === "dark" ? <Moon size={13} /> : <Sun size={13} />}
+              <span>{theme === "dark" ? "Dark" : "Light"}</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <div className="main-column">
+        <header className="command-header">
+          <button
+            type="button"
+            className="icon-btn mobile-only"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Open navigation menu"
+          >
+            <Menu size={18} />
+          </button>
+
+          {view === "archive" || view === "inbox" ? (
+            <>
+              <form className="command-search" onSubmit={handleSearch}>
+                <Search size={15} className="search-lead-icon" />
                 <input
+                  ref={searchInputRef}
                   value={searchQuery}
                   onChange={(e) => {
                     setSearchQuery(e.target.value);
                     if (!e.target.value.trim()) setSearchResults(null);
                   }}
-                  placeholder="한/영 통합 검색 (예: 단일 일러스트에서 Live2D 자동화 관련 레포·논문·사용기)"
+                  placeholder="한/영 하이브리드 검색 · 예: 단일 일러스트에서 Live2D 모델 자동화"
                 />
-                <button
-                  type="button"
-                  className={`btn btn-toggle ${useRerank ? "on" : "off"}`}
-                  onClick={() => setUseRerank((prev) => !prev)}
-                  aria-pressed={useRerank}
-                >
-                  Rerank: {useRerank ? "ON" : "OFF"}
-                </button>
-                <button type="submit" className="btn btn-secondary">
-                  검색
-                </button>
-                {searchResults && (
+                {searchQuery ? (
                   <button
                     type="button"
-                    className="btn btn-ghost"
+                    className="icon-btn"
                     onClick={() => {
                       setSearchQuery("");
                       setSearchResults(null);
+                      searchInputRef.current?.focus();
                     }}
+                    aria-label="검색어 지우기"
                   >
-                    초기화
+                    <X size={14} />
                   </button>
+                ) : (
+                  <kbd className="kbd-hint subtle">⌘K</kbd>
                 )}
+
+                <button
+                  type="button"
+                  className={`rerank-switch ${useRerank ? "on" : "off"}`}
+                  onClick={() => setUseRerank((prev) => !prev)}
+                  aria-pressed={useRerank}
+                  title="검색 시 Cross-Encoder Reranker 사용 여부"
+                >
+                  <span className="switch-dot" />
+                  <span>
+                    Rerank:{" "}
+                    {useRerank
+                      ? `ON${health && health.rerankerProvider !== "none" ? ` (${health.rerankerProvider})` : ""}`
+                      : "OFF"}
+                  </span>
+                </button>
+
+                <button
+                  type="submit"
+                  className="btn btn-secondary btn-sm"
+                  disabled={searching}
+                >
+                  {searching ? "검색 중..." : "검색"}
+                </button>
               </form>
 
-              <div className="filter-row">
-                <div className="status-pills">
-                  {KIND_TABS.map((k) => (
-                    <button
-                      key={k.label}
-                      type="button"
-                      className={`btn btn-pill ${kindFilter === k.value ? "active" : ""}`}
-                      onClick={() => setKindFilter(k.value)}
-                    >
-                      {k.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="filter-selects">
+              <div className="header-controls">
+                {view === "archive" && (
                   <select
+                    className="header-select"
                     value={statusFilter}
                     onChange={(e) =>
                       setStatusFilter(e.target.value as ItemStatus | "")
                     }
-                    aria-label="Filter by status"
+                    aria-label="상태 필터"
                   >
-                    {STATUS_TABS.map((s) => (
-                      <option key={s.label} value={s.value}>
-                        {s.label}
+                    {STATUS_OPTIONS.map((opt) => (
+                      <option key={opt.label} value={opt.value}>
+                        {opt.label}
                       </option>
                     ))}
                   </select>
+                )}
 
-                  {allTags.length > 0 && (
-                    <select
-                      value={tagFilter}
-                      onChange={(e) => setTagFilter(e.target.value)}
-                      aria-label="Filter by tag"
-                    >
-                      <option value="">모든 태그</option>
-                      {allTags.map((t) => (
-                        <option key={t.name} value={t.name}>
-                          #{t.name} ({t.count})
-                        </option>
-                      ))}
-                    </select>
-                  )}
+                <div
+                  className="segmented-control compact"
+                  role="group"
+                  aria-label="보기 방식"
+                >
+                  <button
+                    type="button"
+                    className={`seg-btn ${layoutMode === "grid" ? "active" : ""}`}
+                    onClick={() => setLayoutMode("grid")}
+                    title="카드 뷰"
+                  >
+                    <LayoutGrid size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${layoutMode === "list" ? "active" : ""}`}
+                    onClick={() => setLayoutMode("list")}
+                    title="리스트 뷰"
+                  >
+                    <List size={14} />
+                  </button>
                 </div>
               </div>
-            </section>
+            </>
+          ) : (
+            <div className="header-view-title">
+              <span>
+                {view === "graph" && "Knowledge Graph"}
+                {view === "pipeline" && "Pipeline Studio"}
+                {view === "settings" && "Settings Studio"}
+              </span>
+            </div>
+          )}
+        </header>
 
-            <section className="card-grid" aria-live="polite">
-              {loading && displayedCards.length === 0 && (
-                <p className="muted">불러오는 중...</p>
-              )}
-              {!loading && displayedCards.length === 0 && (
-                <div className="empty-state">
-                  <p>아카이브가 비어 있습니다.</p>
-                  <p className="muted">
-                    GitHub 레포, 논문(arXiv), 기술 블로그, 유튜브, 자유 메모를
-                    상단 입력창·Bookmarklet·원격 MCP(<code>inspect_url</code> →{" "}
-                    <code>save_item</code>)로 추가해보세요.
+        <main
+          className="main-scroll"
+          ref={mainRef}
+          onScroll={(e) => setShowTopBtn(e.currentTarget.scrollTop > 380)}
+        >
+          {(view === "archive" || view === "inbox") && (
+            <div className="archive-container">
+              <div className="archive-subheader">
+                <div>
+                  <h1>
+                    {view === "inbox" ? "Inbox (정리 대기열)" : "Knowledge Archive"}
+                  </h1>
+                  <p className="muted-sm">
+                    {searchResults
+                      ? `"${searchQuery}" 검색 결과 ${searchResults.length}건`
+                      : view === "inbox"
+                        ? "Bookmarklet · 웹 UI로 빠르게 던져둔 미정리 아이템입니다. AI 채팅에서 list_inbox로 일괄 정리할 수 있습니다."
+                        : `총 ${displayedCards.length}개의 지식 아이템이 표시되고 있습니다.`}
                   </p>
                 </div>
-              )}
 
-              {displayedCards.map(({ item, searchMeta }) => (
-                <article key={item.id} className="repo-card">
-                  <div className="card-head">
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={clearFilters}
+                  >
+                    <X size={13} /> 필터 초기화
+                  </button>
+                )}
+              </div>
+
+              {loading && displayedCards.length === 0 ? (
+                <div className="skeleton-grid">
+                  {[0, 1, 2, 3, 4, 5].map((i) => (
+                    <div key={i} className="skeleton-card" />
+                  ))}
+                </div>
+              ) : displayedCards.length === 0 ? (
+                <div className="empty-hero">
+                  <div className="empty-icon-wrap">
+                    <Sparkles size={22} />
+                  </div>
+                  <h2>
+                    {hasActiveFilters
+                      ? "조건에 맞는 아이템이 없습니다"
+                      : view === "inbox"
+                        ? "Inbox가 깨끗하게 비었습니다"
+                        : "나만의 AI 아카식 레코드를 시작해보세요"}
+                  </h2>
+                  <p className="muted">
+                    GitHub 레포지토리, arXiv 논문, 기술 블로그, 유튜브, 자유
+                    메모를 한 곳에 모아두고 <strong>왜 재밌었는지</strong>와{" "}
+                    <strong>I/O 파이프라인 관계</strong>로 연결하세요.
+                  </p>
+                  <div className="btn-group centered">
                     <button
                       type="button"
-                      className="card-title-btn"
-                      onClick={() => setSelectedItemId(item.id)}
+                      className="btn btn-primary"
+                      onClick={() => openQuickCapture()}
                     >
-                      {item.title}
+                      <Plus size={15} /> 새 아이템 캡처
                     </button>
-                    <div className="badge-group">
-                      <span className={`chip-static kind-${item.kind}`}>
-                        {item.kind}
-                      </span>
-                      <span className={`chip-static status-${item.status}`}>
-                        {item.status}
-                      </span>
-                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() =>
+                        openQuickCapture("shitagaki-lab/see-through")
+                      }
+                    >
+                      예시로 see-through 넣어보기
+                    </button>
+                    {engineNeedsSetup && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        onClick={() => navigateTo("settings")}
+                      >
+                        <SlidersHorizontal size={14} /> 임베딩 · Jina 리랭커
+                        설정하기
+                      </button>
+                    )}
                   </div>
+                </div>
+              ) : layoutMode === "grid" ? (
+                <section className="card-grid" aria-live="polite">
+                  {displayedCards.map(({ item, searchMeta }) => {
+                    const relCount = relationCountMap.get(item.id) ?? 0;
+                    return (
+                      <article key={item.id} className="item-card">
+                        <div className="item-card-top">
+                          <span className={`kind-chip kind-${item.kind}`}>
+                            <KindIcon kind={item.kind} size={11} />
+                            {KIND_META[item.kind].label}
+                          </span>
+                          <div className="item-card-top-right">
+                            <span
+                              className={`status-chip status-${item.status}`}
+                            >
+                              {item.status}
+                            </span>
+                            {item.url && (
+                              <a
+                                href={item.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="icon-btn"
+                                title="원본 링크 열기"
+                              >
+                                <ExternalLink size={13} />
+                              </a>
+                            )}
+                          </div>
+                        </div>
 
-                  <p className="card-summary">
-                    {item.summary || item.description || "(요약 대기 중 — inbox)"}
-                  </p>
+                        <button
+                          type="button"
+                          className="item-title-btn"
+                          onClick={() => setSelectedItemId(item.id)}
+                        >
+                          {item.title}
+                        </button>
 
-                  {(item.inputs.length > 0 || item.outputs.length > 0) && (
-                    <div className="io-box">
-                      <span>{item.inputs.join(", ") || "any"}</span>
-                      <ArrowRight size={13} />
-                      <span>{item.outputs.join(", ") || "any"}</span>
-                    </div>
-                  )}
+                        <p className="item-summary">
+                          {item.summary ||
+                            item.description ||
+                            "아직 AI 요약이 채워지지 않았습니다."}
+                        </p>
 
-                  {item.whyInteresting && (
-                    <p className="why-note">
-                      <strong>Why:</strong> {item.whyInteresting}
-                    </p>
-                  )}
+                        {(item.inputs.length > 0 || item.outputs.length > 0) && (
+                          <div className="io-flow-pill">
+                            <span>{item.inputs.join(", ") || "any"}</span>
+                            <ArrowRight size={12} />
+                            <span>{item.outputs.join(", ") || "any"}</span>
+                          </div>
+                        )}
 
-                  {searchMeta && (
-                    <div className="score-row">
-                      <span className="chip-static">
-                        score {searchMeta.score.toFixed(3)}
-                      </span>
-                      {searchMeta.matchedChannels.map((ch) => (
-                        <span key={ch} className="chip-static">
-                          {ch}
-                        </span>
-                      ))}
-                    </div>
-                  )}
+                        {item.whyInteresting && (
+                          <div className="why-callout">
+                            {item.whyInteresting}
+                          </div>
+                        )}
 
-                  <div className="card-foot">
-                    <div className="tag-list">
-                      {item.tags.slice(0, 5).map((tag) => (
-                        <span key={tag} className="chip-static">
-                          #{tag}
-                        </span>
-                      ))}
-                    </div>
-                    <span className="muted stars">
-                      {typeof item.metadata.stars === "number"
-                        ? `★ ${item.metadata.stars.toLocaleString()}`
-                        : item.metadata.siteName ?? ""}
-                    </span>
-                  </div>
-                </article>
-              ))}
-            </section>
-          </>
-        )}
+                        {searchMeta && (
+                          <div className="search-meta-bar">
+                            <span className="score-pill">
+                              score {searchMeta.score.toFixed(3)}
+                            </span>
+                            {searchMeta.matchedChannels.map((ch) => (
+                              <span key={ch} className="channel-pill">
+                                {ch}
+                              </span>
+                            ))}
+                          </div>
+                        )}
 
-        {tab === "graph" && (
-          <GraphView
-            graph={graph}
-            onSelectItem={(item) => setSelectedItemId(item.id)}
-          />
-        )}
-
-        {tab === "pipeline" && (
-          <section className="pipeline-section">
-            <form className="search-form" onSubmit={handleSuggestPipeline}>
-              <Sparkles size={16} className="search-icon" />
-              <input
-                value={pipelineQuery}
-                onChange={(e) => setPipelineQuery(e.target.value)}
-                placeholder="목표 또는 시작 아이템 입력 (예: 단일 일러스트에서 Live2D 자동화, 또는 shitagaki-lab/see-through)"
-              />
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={pipelineLoading || !pipelineQuery.trim()}
-              >
-                파이프라인 탐색
-              </button>
-            </form>
-
-            {pipelineLoading && <p className="muted">파이프라인 분석 중...</p>}
-
-            {pipelineResult && (
-              <div className="pipeline-results">
-                <div className="pipeline-block">
-                  <h3>명시적 연결 경로 (Graph Paths)</h3>
-                  {pipelineResult.explicitPaths.length === 0 ? (
-                    <p className="muted">
-                      아직 등록된 멀티홉 연결 경로가 없습니다.
-                    </p>
-                  ) : (
-                    pipelineResult.explicitPaths.map((path, idx) => (
-                      <div key={idx} className="pipeline-chain">
-                        {path.map((step, sIdx) => (
-                          <div key={step.item.id} className="chain-node">
-                            {sIdx > 0 && (
-                              <span className="chain-arrow">
-                                <ArrowRight size={14} />{" "}
-                                {step.viaRelation?.relationType}
+                        <div className="item-card-foot">
+                          <div className="tag-strip">
+                            {item.tags.slice(0, 4).map((t) => (
+                              <span key={t} className="tag-pill">
+                                #{t}
+                              </span>
+                            ))}
+                          </div>
+                          <div className="item-stats">
+                            {relCount > 0 && (
+                              <span className="stat-item" title="연결된 관계">
+                                <Link2 size={11} /> {relCount}
                               </span>
                             )}
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => setSelectedItemId(step.item.id)}
-                            >
-                              [{step.item.kind}] {step.item.title}
-                            </button>
+                            {typeof item.metadata.stars === "number" ? (
+                              <span className="stat-item">
+                                ★ {item.metadata.stars.toLocaleString()}
+                              </span>
+                            ) : (
+                              item.metadata.siteName && (
+                                <span className="stat-item">
+                                  {item.metadata.siteName}
+                                </span>
+                              )
+                            )}
                           </div>
-                        ))}
-                      </div>
-                    ))
-                  )}
-                </div>
-
-                <div className="pipeline-block">
-                  <h3>I/O 기반 잠재 연결 추천 (Inferred Cross-Match)</h3>
-                  {pipelineResult.inferredConnections.length === 0 ? (
-                    <p className="muted">매칭된 I/O 연결 후보가 없습니다.</p>
-                  ) : (
-                    pipelineResult.inferredConnections.map((conn) => (
-                      <div
-                        key={`${conn.from.id}-${conn.to.id}`}
-                        className="inferred-row"
-                      >
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => setSelectedItemId(conn.from.id)}
-                        >
-                          {conn.from.title}
-                        </button>
-                        <span className="chip-static">
-                          {conn.matchedOutputs.join(", ") || "output"} →{" "}
-                          {conn.matchedInputs.join(", ") || "input"} (
-                          {(conn.similarity * 100).toFixed(0)}%)
+                        </div>
+                      </article>
+                    );
+                  })}
+                </section>
+              ) : (
+                <section className="list-table" aria-live="polite">
+                  {displayedCards.map(({ item, searchMeta }) => {
+                    const relCount = relationCountMap.get(item.id) ?? 0;
+                    return (
+                      <div key={item.id} className="list-row">
+                        <span className={`kind-chip kind-${item.kind}`}>
+                          <KindIcon kind={item.kind} size={11} />
+                          {KIND_META[item.kind].short}
                         </span>
                         <button
                           type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => setSelectedItemId(conn.to.id)}
+                          className="list-row-title"
+                          onClick={() => setSelectedItemId(item.id)}
                         >
-                          {conn.to.title}
+                          {item.title}
                         </button>
+                        <span className="list-row-desc">
+                          {item.whyInteresting ||
+                            item.summary ||
+                            item.description}
+                        </span>
+                        {(item.inputs.length > 0 ||
+                          item.outputs.length > 0) && (
+                          <span className="io-preview-pill">
+                            {item.inputs[0] ?? "*"} <ArrowRight size={10} />{" "}
+                            {item.outputs[0] ?? "*"}
+                          </span>
+                        )}
+                        {searchMeta && (
+                          <span className="score-pill">
+                            {searchMeta.score.toFixed(3)}
+                          </span>
+                        )}
+                        {relCount > 0 && (
+                          <span className="stat-item">
+                            <Link2 size={11} /> {relCount}
+                          </span>
+                        )}
+                        <span className={`status-chip status-${item.status}`}>
+                          {item.status}
+                        </span>
                       </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
-          </section>
-        )}
-      </main>
+                    );
+                  })}
+                </section>
+              )}
+            </div>
+          )}
 
-      {selectedItemId && (
-        <ItemDetailModal
-          itemId={selectedItemId}
-          allItems={graph.nodes}
-          onClose={() => setSelectedItemId(null)}
-          onChanged={() => void refreshData()}
+          {view === "graph" && (
+            <GraphView
+              graph={graph}
+              theme={theme}
+              onSelectItem={(item) => setSelectedItemId(item.id)}
+              onOpenCapture={() => openQuickCapture()}
+            />
+          )}
+
+          {view === "pipeline" && (
+            <PipelineView
+              onSelectItem={(id) => setSelectedItemId(id)}
+              onRelationCreated={() => void refreshData(true)}
+              onNotify={notify}
+            />
+          )}
+
+          {view === "settings" && (
+            <SettingsView
+              onSettingsUpdated={() => void refreshData(true)}
+              onNotify={notify}
+            />
+          )}
+        </main>
+      </div>
+
+      {captureOpen && (
+        <QuickCaptureModal
+          initialUrl={capturePresetUrl}
+          onClose={() => setCaptureOpen(false)}
+          onSaved={(savedTitle) => {
+            notify("success", "아카이브 Inbox에 저장했습니다", savedTitle);
+            void refreshData(true);
+          }}
+          onError={(msg) => notify("error", "저장 실패", msg)}
         />
       )}
 
-      {showBookmarklet && (
-        <BookmarkletModal onClose={() => setShowBookmarklet(false)} />
+      {selectedItemId && (
+        <ItemDetailDrawer
+          itemId={selectedItemId}
+          allItems={allItems}
+          onClose={() => setSelectedItemId(null)}
+          onChanged={() => void refreshData(true)}
+          onNotify={notify}
+        />
       )}
 
       {showTopBtn && (
         <button
           type="button"
-          className="btn btn-primary back-to-top"
-          onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-          aria-label="Back to top"
+          className="btn btn-secondary back-to-top"
+          onClick={() =>
+            mainRef.current?.scrollTo({ top: 0, behavior: "smooth" })
+          }
+          aria-label="맨 위로 이동"
         >
-          <ArrowUp size={16} /> Top
+          <ArrowUp size={14} /> Top
         </button>
       )}
+
+      <ToastStack
+        toasts={toasts}
+        onDismiss={(id) =>
+          setToasts((prev) => prev.filter((t) => t.id !== id))
+        }
+      />
     </div>
   );
 }

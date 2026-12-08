@@ -26,6 +26,21 @@ export type RelationType =
   | "cites"
   | "related_to";
 
+export type EmbeddingProviderType =
+  | "gemini"
+  | "openai"
+  | "jina"
+  | "ollama"
+  | "custom"
+  | "mock";
+
+export type RerankerProviderType =
+  | "jina"
+  | "cohere"
+  | "tei"
+  | "custom"
+  | "none";
+
 export interface ItemMetadata {
   fullName?: string;
   stars?: number;
@@ -128,7 +143,65 @@ export interface PipelineSuggestion {
 export interface HealthInfo {
   ok: boolean;
   embeddingProvider: string;
+  embeddingModel: string;
   rerankerProvider: string;
+  rerankerModel: string;
   readerFallbackEnabled: boolean;
   authEnabled: boolean;
+}
+
+export interface MaskedRuntimeSettings {
+  embeddingProvider: EmbeddingProviderType;
+  embeddingModel: string;
+  embeddingBaseUrl: string;
+  embeddingDimensions: number;
+  hasEmbeddingApiKey: boolean;
+  embeddingApiKeyPreview: string;
+
+  rerankerProvider: RerankerProviderType;
+  rerankerModel: string;
+  rerankerBaseUrl: string;
+  hasRerankerApiKey: boolean;
+  rerankerApiKeyPreview: string;
+
+  hasGithubToken: boolean;
+  githubTokenPreview: string;
+  webReaderFallbackUrl: string;
+  hasWebReaderApiKey: boolean;
+  webReaderApiKeyPreview: string;
+
+  activeEmbeddingProvider: string;
+  activeRerankerProvider: string;
+  updatedAt: string | null;
+}
+
+export interface RuntimeSettingsPatch {
+  embeddingProvider?: EmbeddingProviderType;
+  embeddingModel?: string;
+  embeddingBaseUrl?: string;
+  embeddingApiKey?: string;
+  embeddingDimensions?: number;
+  rerankerProvider?: RerankerProviderType;
+  rerankerModel?: string;
+  rerankerBaseUrl?: string;
+  rerankerApiKey?: string;
+  githubToken?: string;
+  webReaderFallbackUrl?: string;
+  webReaderApiKey?: string;
+}
+
+export interface ProviderTestResult {
+  ok: boolean;
+  provider: string;
+  latencyMs: number;
+  detail: string;
+  error?: string;
+}
+
+export interface ReindexResult {
+  total: number;
+  reindexed: number;
+  failed: number;
+  provider: string;
+  durationMs: number;
 }
