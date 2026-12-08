@@ -5,6 +5,8 @@ import {
   type ItemStatus,
   type KnowledgeService,
   RELATION_TYPES,
+  type RuntimeSettingsManager,
+  runtimeSettingsPatchSchema,
   saveItemInputSchema,
   searchItemsInputSchema,
   updateItemInputSchema,
@@ -32,22 +34,77 @@ const relationBodySchema = z.object({
 
 export interface ApiMeta {
   embeddingProvider: string;
+  embeddingModel: string;
   rerankerProvider: string;
+  rerankerModel: string;
   readerFallbackEnabled: boolean;
   authEnabled: boolean;
 }
 
-export function createApiRouter(service: KnowledgeService, meta: ApiMeta): Hono {
+export function createApiRouter(
+  service: KnowledgeService,
+  getMeta: () => ApiMeta,
+  settings?: RuntimeSettingsManager,
+): Hono {
   const api = new Hono();
 
   api.get("/health", (c) => {
     return c.json({
       ok: true,
       service: "repo-subscriber",
-      ...meta,
+      ...getMeta(),
     });
   });
 
+  // Runtime Settings & Live Tests
+  api.get("/settings", (c) => {
+    if (!settings) {
+      return c.json({ error: "Settings manager unavailable" }, 501);
+    }
+    return c.json({ settings: settings.getMaskedSettings() });
+  });
+
+  api.patch("/settings", async (c) => {
+    if (!settings) {
+      return c.json({ error: "Settings manager unavailable" }, 501);
+    }
+    const patch = runtimeSettingsPatchSchema.parse(await c.req.json());
+    const updated = await settings.updateSettings(patch);
+    return c.json({ settings: updated });
+  });
+
+  api.post("/settings/test-embedding", async (c) => {
+    if (!settings) {
+      return c.json({ error: "Settings manager unavailable" }, 501);
+    }
+    const raw = await c.req.json().catch(() => ({}));
+    const override =
+      raw && Object.keys(raw).length > 0
+        ? runtimeSettingsPatchSchema.parse(raw)
+        : undefined;
+    const result = await settings.testEmbedding(override);
+    return c.json(result);
+  });
+
+  api.post("/settings/test-rerank", async (c) => {
+    if (!settings) {
+      return c.json({ error: "Settings manager unavailable" }, 501);
+    }
+    const raw = await c.req.json().catch(() => ({}));
+    const override =
+      raw && Object.keys(raw).length > 0
+        ? runtimeSettingsPatchSchema.parse(raw)
+        : undefined;
+    const result = await settings.testRerank(override);
+    return c.json(result);
+  });
+
+  api.post("/settings/reindex", async (c) => {
+    const result = await service.reindexAllItems();
+    return c.json(result);
+  });
+
+  // Knowledge Items
   api.get("/items", async (c) => {
     const rawKind = c.req.query("kind");
     const kind =

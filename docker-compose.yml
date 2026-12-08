@@ -28,6 +28,8 @@ services:
         condition: service_healthy
     ports:
       - "${PORT:-3456}:3456"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       PORT: 3456
       HOST: 0.0.0.0

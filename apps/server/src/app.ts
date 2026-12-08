@@ -1,7 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import type { KnowledgeService } from "@repo-subscriber/core";
+import type {
+  KnowledgeService,
+  RuntimeSettingsManager,
+} from "@repo-subscriber/core";
 import { Hono, type MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import { createMcpServer } from "./mcp.js";
@@ -20,9 +23,10 @@ const MIME_TYPES: Record<string, string> = {
 
 export interface CreateAppOptions {
   service: KnowledgeService;
+  settings?: RuntimeSettingsManager;
   apiToken?: string;
   webDistDir?: string;
-  meta: ApiMeta;
+  meta: ApiMeta | (() => ApiMeta);
 }
 
 export function createBearerAuthMiddleware(
@@ -103,8 +107,11 @@ export function createApp(options: CreateAppOptions): Hono {
     }
   });
 
+  const getMeta =
+    typeof options.meta === "function" ? options.meta : () => options.meta as ApiMeta;
+
   // REST API for Web Dashboard, Bookmarklet & Mobile Shortcuts
-  app.route("/api", createApiRouter(options.service, options.meta));
+  app.route("/api", createApiRouter(options.service, getMeta, options.settings));
 
   // Optional static Web UI serving (for single-container Docker deployment)
   if (options.webDistDir && existsSync(options.webDistDir)) {

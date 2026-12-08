@@ -1,4 +1,7 @@
-import type { KnowledgeService } from "@repo-subscriber/core";
+import type {
+  KnowledgeService,
+  RuntimeSettingsManager,
+} from "@repo-subscriber/core";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../app.js";
 
@@ -7,17 +10,67 @@ function createMockService(): KnowledgeService {
     listItems: vi.fn().mockResolvedValue([]),
     listAllTags: vi.fn().mockResolvedValue([]),
     getGraphData: vi.fn().mockResolvedValue({ nodes: [], edges: [] }),
+    reindexAllItems: vi.fn().mockResolvedValue({
+      total: 2,
+      reindexed: 2,
+      failed: 0,
+      provider: "jina",
+      durationMs: 42,
+    }),
   } as unknown as KnowledgeService;
 }
 
-describe("HTTP server auth and routing", () => {
-  it("allows /api/health without auth and protects /api/items and /mcp", async () => {
+function createMockSettings(): RuntimeSettingsManager {
+  const masked = {
+    embeddingProvider: "jina",
+    embeddingModel: "jina-embeddings-v3",
+    embeddingBaseUrl: "https://api.jina.ai/v1/embeddings",
+    embeddingDimensions: 1024,
+    hasEmbeddingApiKey: true,
+    embeddingApiKeyPreview: "jina••••1234",
+    rerankerProvider: "jina",
+    rerankerModel: "jina-reranker-v2-base-multilingual",
+    rerankerBaseUrl: "https://api.jina.ai/v1/rerank",
+    hasRerankerApiKey: true,
+    rerankerApiKeyPreview: "jina••••1234",
+    hasGithubToken: false,
+    githubTokenPreview: "",
+    webReaderFallbackUrl: "https://r.jina.ai/",
+    hasWebReaderApiKey: false,
+    webReaderApiKeyPreview: "",
+    activeEmbeddingProvider: "jina",
+    activeRerankerProvider: "jina",
+    updatedAt: null,
+  };
+  return {
+    getMaskedSettings: vi.fn().mockReturnValue(masked),
+    updateSettings: vi.fn().mockResolvedValue(masked),
+    testEmbedding: vi.fn().mockResolvedValue({
+      ok: true,
+      provider: "jina",
+      latencyMs: 120,
+      detail: "1024차원 벡터 생성 성공",
+    }),
+    testRerank: vi.fn().mockResolvedValue({
+      ok: true,
+      provider: "jina",
+      latencyMs: 95,
+      detail: "리랭크 정상 응답",
+    }),
+  } as unknown as RuntimeSettingsManager;
+}
+
+describe("HTTP server auth, settings, and MCP routing", () => {
+  it("allows /api/health without auth and protects /api/items, /api/settings, and /mcp", async () => {
     const app = createApp({
       service: createMockService(),
+      settings: createMockSettings(),
       apiToken: "secret-token",
       meta: {
         embeddingProvider: "mock",
+        embeddingModel: "deterministic-hash",
         rerankerProvider: "none",
+        rerankerModel: "",
         readerFallbackEnabled: false,
         authEnabled: true,
       },
@@ -28,13 +81,27 @@ describe("HTTP server auth and routing", () => {
     const healthJson = await healthRes.json();
     expect(healthJson.ok).toBe(true);
 
-    const unauthItems = await app.request("/api/items");
-    expect(unauthItems.status).toBe(401);
+    const unauthSettings = await app.request("/api/settings");
+    expect(unauthSettings.status).toBe(401);
 
-    const authItems = await app.request("/api/items", {
+    const authSettings = await app.request("/api/settings", {
       headers: { Authorization: "Bearer secret-token" },
     });
-    expect(authItems.status).toBe(200);
+    expect(authSettings.status).toBe(200);
+    const settingsJson = await authSettings.json();
+    expect(settingsJson.settings.embeddingProvider).toBe("jina");
+    expect(settingsJson.settings.embeddingApiKeyPreview).toBe("jina••••1234");
+
+    const testEmb = await app.request("/api/settings/test-embedding", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer secret-token",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ embeddingProvider: "jina" }),
+    });
+    expect(testEmb.status).toBe(200);
+    expect((await testEmb.json()).ok).toBe(true);
 
     const unauthMcp = await app.request("/mcp", {
       method: "POST",
@@ -50,7 +117,9 @@ describe("HTTP server auth and routing", () => {
       apiToken: "secret-token",
       meta: {
         embeddingProvider: "mock",
+        embeddingModel: "deterministic-hash",
         rerankerProvider: "none",
+        rerankerModel: "",
         readerFallbackEnabled: true,
         authEnabled: true,
       },

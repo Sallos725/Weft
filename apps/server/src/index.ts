@@ -2,12 +2,10 @@ import "dotenv/config";
 import { serve } from "@hono/node-server";
 import {
   createDb,
-  createEmbeddingProvider,
-  createRerankerProvider,
   KnowledgeService,
   loadCoreConfig,
   runMigrations,
-  UrlIngestorRouter,
+  RuntimeSettingsManager,
 } from "@repo-subscriber/core";
 import { createApp } from "./app.js";
 
@@ -27,31 +25,32 @@ async function main() {
   const { db, pool } = createDb(coreConfig.databaseUrl);
   await runMigrations(pool, coreConfig.embeddingDimensions);
 
-  const ingestor = new UrlIngestorRouter({
-    githubToken: coreConfig.githubToken,
-    webReaderFallbackUrl: coreConfig.webReaderFallbackUrl,
-    webReaderApiKey: coreConfig.webReaderApiKey,
-  });
-  const embedding = createEmbeddingProvider(coreConfig);
-  const reranker = createRerankerProvider(coreConfig);
+  const settingsManager = new RuntimeSettingsManager(db, coreConfig);
+  await settingsManager.loadFromDb();
 
   const service = new KnowledgeService({
     db,
     pool,
-    ingestor,
-    embedding,
-    reranker,
+    ingestor: () => settingsManager.getIngestor(),
+    embedding: () => settingsManager.getEmbeddingProvider(),
+    reranker: () => settingsManager.getRerankerProvider(),
   });
 
   const app = createApp({
     service,
+    settings: settingsManager,
     apiToken,
     webDistDir,
-    meta: {
-      embeddingProvider: embedding.name,
-      rerankerProvider: reranker.name,
-      readerFallbackEnabled: Boolean(coreConfig.webReaderFallbackUrl),
-      authEnabled: Boolean(apiToken),
+    meta: () => {
+      const s = settingsManager.getMaskedSettings();
+      return {
+        embeddingProvider: s.activeEmbeddingProvider,
+        embeddingModel: s.embeddingModel,
+        rerankerProvider: s.activeRerankerProvider,
+        rerankerModel: s.rerankerModel,
+        readerFallbackEnabled: Boolean(s.webReaderFallbackUrl),
+        authEnabled: Boolean(apiToken),
+      };
     },
   });
 
@@ -62,6 +61,7 @@ async function main() {
       hostname: host,
     },
     (info) => {
+      const s = settingsManager.getMaskedSettings();
       console.log(
         `[server] Repo Subscriber listening on http://${info.address}:${info.port}`,
       );
@@ -69,7 +69,7 @@ async function main() {
         `[server] MCP endpoint: http://${info.address}:${info.port}/mcp`,
       );
       console.log(
-        `[server] Providers: embedding=${embedding.name}, reranker=${reranker.name}, readerFallback=${Boolean(coreConfig.webReaderFallbackUrl)}`,
+        `[server] Providers: embedding=${s.activeEmbeddingProvider} (${s.embeddingModel}), reranker=${s.activeRerankerProvider} (${s.rerankerModel || "off"}), readerFallback=${Boolean(s.webReaderFallbackUrl)}`,
       );
     },
   );
