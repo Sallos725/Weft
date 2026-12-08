@@ -1,5 +1,8 @@
 import {
   ArrowRight,
+  BookOpen,
+  Check,
+  Copy,
   ExternalLink,
   FileText,
   Link2,
@@ -90,6 +93,7 @@ export function ItemDetailDrawer({
   const [relTarget, setRelTarget] = useState("");
   const [relType, setRelType] = useState<RelationType>("feeds_into");
   const [relReason, setRelReason] = useState("");
+  const [copiedBib, setCopiedBib] = useState(false);
 
   const bodyRef = useRef<HTMLDivElement>(null);
 
@@ -236,6 +240,42 @@ export function ItemDetailDrawer({
     }
   };
 
+  const handleCopyBibtex = async () => {
+    if (!detail) return;
+    try {
+      const { bibtex } = await api.getItemBibtex(detail.id);
+      await navigator.clipboard.writeText(bibtex);
+      setCopiedBib(true);
+      onNotify("success", "BibTeX 인용을 클립보드에 복사했습니다");
+      setTimeout(() => setCopiedBib(false), 1800);
+    } catch (err) {
+      onNotify(
+        "error",
+        "BibTeX 복사 실패",
+        err instanceof Error ? err.message : undefined,
+      );
+    }
+  };
+
+  const handleOpenPdf = async () => {
+    if (!detail) return;
+    if (detail.metadata.fileId) {
+      try {
+        await api.openPdfFile(detail.metadata.fileId);
+      } catch (err) {
+        onNotify(
+          "error",
+          "PDF 열기 실패",
+          err instanceof Error ? err.message : undefined,
+        );
+      }
+      return;
+    }
+    if (detail.metadata.pdfUrl) {
+      window.open(detail.metadata.pdfUrl, "_blank", "noopener,noreferrer");
+    }
+  };
+
   const totalRelations = detail
     ? detail.outgoingRelations.length + detail.incomingRelations.length
     : 0;
@@ -286,6 +326,34 @@ export function ItemDetailDrawer({
                 {detail.url} <ExternalLink size={12} />
               </a>
             )}
+            {detail &&
+              (detail.kind === "paper" ||
+                detail.metadata.fileId ||
+                detail.metadata.pdfUrl ||
+                detail.kind === "github_repo") && (
+                <div className="drawer-quick-actions">
+                  {(detail.metadata.fileId || detail.metadata.pdfUrl) && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      onClick={() => void handleOpenPdf()}
+                    >
+                      <BookOpen size={12} />
+                      {detail.metadata.fileId
+                        ? `로컬 PDF 열기${detail.metadata.pageCount ? ` (${detail.metadata.pageCount}p)` : ""}`
+                        : "원문 PDF 열기"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    onClick={() => void handleCopyBibtex()}
+                  >
+                    {copiedBib ? <Check size={12} /> : <Copy size={12} />}
+                    {copiedBib ? "BibTeX 복사됨" : "BibTeX 복사"}
+                  </button>
+                </div>
+              )}
           </div>
           <button
             type="button"
@@ -329,6 +397,48 @@ export function ItemDetailDrawer({
 
           {detail && drawerTab === "edit" && (
             <div className="drawer-form">
+              {detail.kind === "paper" &&
+                (detail.metadata.authors?.length ||
+                  detail.metadata.venue ||
+                  detail.metadata.doi ||
+                  detail.metadata.year ||
+                  detail.metadata.citationCount !== undefined) && (
+                  <div className="paper-meta-banner">
+                    {detail.metadata.authors &&
+                      detail.metadata.authors.length > 0 && (
+                        <div className="paper-meta-authors">
+                          {detail.metadata.authors.slice(0, 6).join(", ")}
+                          {detail.metadata.authors.length > 6
+                            ? ` 외 ${detail.metadata.authors.length - 6}명`
+                            : ""}
+                        </div>
+                      )}
+                    <div className="paper-meta-pills">
+                      {detail.metadata.venue && (
+                        <span className="meta-pill">{detail.metadata.venue}</span>
+                      )}
+                      {detail.metadata.year && (
+                        <span className="meta-pill">{detail.metadata.year}</span>
+                      )}
+                      {typeof detail.metadata.citationCount === "number" && (
+                        <span className="meta-pill">
+                          Cited by {detail.metadata.citationCount.toLocaleString()}
+                        </span>
+                      )}
+                      {detail.metadata.doi && (
+                        <span className="meta-pill">
+                          DOI: {detail.metadata.doi}
+                        </span>
+                      )}
+                      {detail.metadata.arxivId && (
+                        <span className="meta-pill">
+                          arXiv:{detail.metadata.arxivId}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
               <div className="two-col-fields">
                 <div className="field">
                   <label htmlFor="edit-title">제목</label>

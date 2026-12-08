@@ -770,6 +770,18 @@ export function App() {
                               <span className="stat-item">
                                 ★ {item.metadata.stars.toLocaleString()}
                               </span>
+                            ) : item.kind === "paper" ? (
+                              <span className="stat-item">
+                                {[
+                                  item.metadata.year,
+                                  item.metadata.fileId ? "PDF" : null,
+                                  typeof item.metadata.citationCount === "number"
+                                    ? `cite ${item.metadata.citationCount}`
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ") || item.metadata.siteName || ""}
+                              </span>
                             ) : (
                               item.metadata.siteName && (
                                 <span className="stat-item">

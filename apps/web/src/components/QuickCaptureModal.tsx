@@ -1,16 +1,45 @@
-import { Link2, Loader2, Sparkles, StickyNote, X } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  BookMarked,
+  FileUp,
+  Link2,
+  Loader2,
+  Sparkles,
+  StickyNote,
+  Upload,
+  X,
+} from "lucide-react";
+import {
+  type DragEvent,
+  type FormEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { api } from "../api";
 import type { ItemKind } from "../types";
 import { KIND_META, KindIcon } from "./KindBadge";
 
+type CaptureMode = "url" | "pdf" | "bibtex" | "note";
+
 function detectKindPreview(raw: string): ItemKind | null {
   const s = raw.trim().toLowerCase();
   if (!s) return null;
+  if (
+    /^(?:doi:\s*)?10\.\d{4,9}\//.test(s) ||
+    s.includes("doi.org/") ||
+    s.includes("arxiv.org/") ||
+    s.startsWith("arxiv:") ||
+    s.includes("huggingface.co/papers/") ||
+    s.includes("openreview.net/") ||
+    s.includes("semanticscholar.org/paper/") ||
+    s.includes("dl.acm.org/doi/")
+  ) {
+    return "paper";
+  }
   if (/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(s) || s.includes("github.com/")) {
     return "github_repo";
   }
-  if (s.includes("arxiv.org/")) return "paper";
   if (s.includes("youtube.com/") || s.includes("youtu.be/")) return "video";
   if (s.startsWith("http://") || s.startsWith("https://") || s.includes(".")) {
     return "article";
@@ -18,11 +47,17 @@ function detectKindPreview(raw: string): ItemKind | null {
   return null;
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 interface QuickCaptureModalProps {
   initialUrl?: string;
-  initialMode?: "url" | "note";
+  initialMode?: CaptureMode;
   onClose: () => void;
-  onSaved: (title: string) => void;
+  onSaved: (message: string) => void;
   onError: (msg: string) => void;
 }
 
@@ -33,14 +68,19 @@ export function QuickCaptureModal({
   onSaved,
   onError,
 }: QuickCaptureModalProps) {
-  const [mode, setMode] = useState<"url" | "note">(initialMode);
+  const [mode, setMode] = useState<CaptureMode>(initialMode);
   const [url, setUrl] = useState(initialUrl);
   const [title, setTitle] = useState("");
   const [why, setWhy] = useState("");
   const [tagsText, setTagsText] = useState("");
+  const [bibtex, setBibtex] = useState("");
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [dragging, setDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const pdfInputRef = useRef<HTMLInputElement>(null);
+  const bibFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -56,33 +96,76 @@ export function QuickCaptureModal({
 
   const detectedKind = useMemo(() => detectKindPreview(url), [url]);
 
+  const bibtexEntryCount = useMemo(() => {
+    const matches = bibtex.match(/@[a-zA-Z]+\s*[{(]/g);
+    return matches ? matches.length : 0;
+  }, [bibtex]);
+
+  const handleDropPdf = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragging(false);
+    const dropped = e.dataTransfer.files?.[0];
+    if (dropped && dropped.name.toLowerCase().endsWith(".pdf")) {
+      setPdfFile(dropped);
+    } else if (dropped) {
+      onError("PDF(.pdf) 파일만 업로드할 수 있습니다.");
+    }
+  };
+
+  const handleBibFileSelect = async (file: File | undefined) => {
+    if (!file) return;
+    const text = await file.text();
+    setBibtex(text);
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (mode === "url" && !url.trim()) return;
-    if (mode === "note" && !title.trim() && !why.trim()) return;
-
     const tags = tagsText
       .split(",")
       .map((t) => t.trim())
       .filter(Boolean);
 
+    if (mode === "url" && !url.trim()) return;
+    if (mode === "note" && !title.trim() && !why.trim()) return;
+    if (mode === "pdf" && !pdfFile) return;
+    if (mode === "bibtex" && !bibtex.trim()) return;
+
     setSubmitting(true);
     try {
-      const { item } =
-        mode === "url"
-          ? await api.addInbox({
-              url: url.trim(),
-              whyInteresting: why.trim(),
-              tags,
-            })
-          : await api.addInbox({
-              kind: "note",
-              title: title.trim() || "Quick Note",
-              whyInteresting: why.trim(),
-              notes: why.trim(),
-              tags,
-            });
-      onSaved(item.title);
+      if (mode === "url") {
+        const { item } = await api.addInbox({
+          url: url.trim(),
+          whyInteresting: why.trim(),
+          tags,
+        });
+        onSaved(item.title);
+      } else if (mode === "note") {
+        const { item } = await api.addInbox({
+          kind: "note",
+          title: title.trim() || "Quick Note",
+          whyInteresting: why.trim(),
+          notes: why.trim(),
+          tags,
+        });
+        onSaved(item.title);
+      } else if (mode === "pdf" && pdfFile) {
+        const { item } = await api.uploadPdf({
+          file: pdfFile,
+          title: title.trim() || undefined,
+          whyInteresting: why.trim(),
+          tags: tagsText,
+        });
+        onSaved(`${item.title} (PDF 아카이브 완료)`);
+      } else if (mode === "bibtex") {
+        const res = await api.importBibtex({
+          bibtex: bibtex.trim(),
+          whyInteresting: why.trim(),
+          tags,
+        });
+        onSaved(
+          `BibTeX ${res.imported.length}/${res.parsed}건 임포트 완료`,
+        );
+      }
       onClose();
     } catch (err) {
       onError(err instanceof Error ? err.message : "저장에 실패했습니다.");
@@ -107,14 +190,28 @@ export function QuickCaptureModal({
               className={`seg-btn ${mode === "url" ? "active" : ""}`}
               onClick={() => setMode("url")}
             >
-              <Link2 size={14} /> URL 캡처
+              <Link2 size={13} /> URL / DOI
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${mode === "pdf" ? "active" : ""}`}
+              onClick={() => setMode("pdf")}
+            >
+              <FileUp size={13} /> PDF
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${mode === "bibtex" ? "active" : ""}`}
+              onClick={() => setMode("bibtex")}
+            >
+              <BookMarked size={13} /> BibTeX
             </button>
             <button
               type="button"
               className={`seg-btn ${mode === "note" ? "active" : ""}`}
               onClick={() => setMode("note")}
             >
-              <StickyNote size={14} /> 자유 메모
+              <StickyNote size={13} /> 메모
             </button>
           </div>
           <button
@@ -128,10 +225,12 @@ export function QuickCaptureModal({
         </div>
 
         <form className="capture-form" onSubmit={handleSubmit}>
-          {mode === "url" ? (
+          {mode === "url" && (
             <div className="field">
               <div className="field-label-row">
-                <label htmlFor="capture-url">URL 또는 GitHub slug</label>
+                <label htmlFor="capture-url">
+                  URL, GitHub slug, 또는 학술 DOI
+                </label>
                 {detectedKind && (
                   <span className={`kind-chip kind-${detectedKind}`}>
                     <KindIcon kind={detectedKind} size={11} />
@@ -144,11 +243,105 @@ export function QuickCaptureModal({
                 id="capture-url"
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
-                placeholder="GitHub URL / owner/repo, arXiv, YouTube, 블로그 링크"
+                placeholder="GitHub, DOI (10.xxxx/...), arXiv, OpenReview, HF Papers, YouTube, 웹 링크"
                 required
               />
             </div>
-          ) : (
+          )}
+
+          {mode === "pdf" && (
+            <>
+              <div
+                className={`pdf-dropzone ${dragging ? "dragging" : ""} ${pdfFile ? "has-file" : ""}`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={handleDropPdf}
+                onClick={() => pdfInputRef.current?.click()}
+              >
+                <input
+                  ref={pdfInputRef}
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  hidden
+                  onChange={(e) => setPdfFile(e.target.files?.[0] ?? null)}
+                />
+                <Upload size={22} className="muted" />
+                {pdfFile ? (
+                  <div className="pdf-picked">
+                    <strong>{pdfFile.name}</strong>
+                    <span className="muted-xs">
+                      {formatBytes(pdfFile.size)} · 클릭하여 다른 파일 선택
+                    </span>
+                  </div>
+                ) : (
+                  <div className="pdf-picked">
+                    <strong>논문 PDF를 여기로 드래그하거나 클릭</strong>
+                    <span className="muted-xs">
+                      최대 50MB · 본문 텍스트 자동 추출 + 내부 DOI/arXiv 감지 시
+                      학술 메타 보강
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="field">
+                <label htmlFor="pdf-title">제목 (비워두면 PDF에서 자동 추출)</label>
+                <input
+                  id="pdf-title"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="자동 추출된 제목 대신 직접 지정할 때만 입력"
+                />
+              </div>
+            </>
+          )}
+
+          {mode === "bibtex" && (
+            <div className="field">
+              <div className="field-label-row">
+                <label htmlFor="capture-bibtex">
+                  BibTeX 붙여넣기 또는 .bib 파일 불러오기
+                </label>
+                <div className="btn-group">
+                  {bibtexEntryCount > 0 && (
+                    <span className="kind-chip kind-paper">
+                      {bibtexEntryCount}건 감지됨
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="ghost-link-btn"
+                    onClick={() => bibFileRef.current?.click()}
+                  >
+                    .bib 파일 열기
+                  </button>
+                  <input
+                    ref={bibFileRef}
+                    type="file"
+                    accept=".bib,text/plain"
+                    hidden
+                    onChange={(e) =>
+                      void handleBibFileSelect(e.target.files?.[0])
+                    }
+                  />
+                </div>
+              </div>
+              <textarea
+                id="capture-bibtex"
+                className="mono-input"
+                rows={6}
+                value={bibtex}
+                onChange={(e) => setBibtex(e.target.value)}
+                placeholder={`@inproceedings{key2026,\n  title = {Paper Title},\n  author = {First Author and Second Author},\n  booktitle = {SIGGRAPH / CVPR / NeurIPS},\n  year = {2026},\n  doi = {10.xxxx/...}\n}`}
+                required
+              />
+            </div>
+          )}
+
+          {mode === "note" && (
             <div className="field">
               <label htmlFor="capture-title">메모 제목</label>
               <input
@@ -163,17 +356,19 @@ export function QuickCaptureModal({
 
           <div className="field">
             <label htmlFor="capture-why">
-              {mode === "url" ? "왜 재밌었나요? (한 줄 맥락 메모)" : "메모 내용"}
+              {mode === "note"
+                ? "메모 내용"
+                : "왜 재밌었나요? (한 줄 맥락 메모, 선택)"}
             </label>
             <textarea
               id="capture-why"
-              rows={3}
+              rows={mode === "note" ? 4 : 2}
               value={why}
               onChange={(e) => setWhy(e.target.value)}
               placeholder={
-                mode === "url"
-                  ? "저장해두려는 이유, 눈에 띈 포인트, 나중에 어디에 써먹을지 기록하세요."
-                  : "아이디어, 트러블슈팅, 프롬프트 메모를 적어두면 검색과 관계 그래프에 자동 연결됩니다."
+                mode === "note"
+                  ? "아이디어, 트러블슈팅, 프롬프트 메모를 적어두면 검색과 관계 그래프에 자동 연결됩니다."
+                  : "저장해두려는 이유, 눈에 띈 포인트, 나중에 어디에 써먹을지 기록하세요."
               }
             />
           </div>
@@ -184,14 +379,18 @@ export function QuickCaptureModal({
               id="capture-tags"
               value={tagsText}
               onChange={(e) => setTagsText(e.target.value)}
-              placeholder="ai, graph, workflow"
+              placeholder="ai, paper, graph"
             />
           </div>
 
           <div className="capture-footer">
             <span className="muted-xs">
-              <Sparkles size={12} /> Inbox로 저장되며 원문을 자동 추출해
-              인덱싱합니다.
+              <Sparkles size={12} />
+              {mode === "pdf"
+                ? "PDF 원본 보관 + 본문 추출 후 3채널 임베딩 인덱싱"
+                : mode === "bibtex"
+                  ? "Zotero / Google Scholar / arXiv .bib 일괄 임포트 지원"
+                  : "Inbox로 저장되며 원문을 자동 추출해 인덱싱합니다."}
             </span>
             <div className="btn-group">
               <button
@@ -204,10 +403,20 @@ export function QuickCaptureModal({
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={submitting}
+                disabled={
+                  submitting ||
+                  (mode === "pdf" && !pdfFile) ||
+                  (mode === "bibtex" && !bibtex.trim())
+                }
               >
                 {submitting && <Loader2 size={14} className="spin" />}
-                {submitting ? "수집 & 저장 중..." : "아카이브에 저장"}
+                {submitting
+                  ? "처리 & 인덱싱 중..."
+                  : mode === "pdf"
+                    ? "PDF 업로드"
+                    : mode === "bibtex"
+                      ? `BibTeX 임포트${bibtexEntryCount > 1 ? ` (${bibtexEntryCount})` : ""}`
+                      : "Weft에 저장"}
               </button>
             </div>
           </div>

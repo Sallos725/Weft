@@ -104,6 +104,70 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  importBibtex: (payload: {
+    bibtex: string;
+    whyInteresting?: string;
+    tags?: string[];
+  }) =>
+    apiFetch<{
+      parsed: number;
+      imported: ItemDetail[];
+      errors: Array<{ key: string; error: string }>;
+    }>("/api/items/bibtex", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  uploadPdf: async (payload: {
+    file: File;
+    title?: string;
+    whyInteresting?: string;
+    tags?: string;
+  }): Promise<{ item: ItemDetail }> => {
+    const form = new FormData();
+    form.append("file", payload.file);
+    if (payload.title) form.append("title", payload.title);
+    if (payload.whyInteresting)
+      form.append("whyInteresting", payload.whyInteresting);
+    if (payload.tags) form.append("tags", payload.tags);
+
+    const token = getSavedToken();
+    const headers = new Headers();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+
+    const res = await fetch("/api/items/pdf", {
+      method: "POST",
+      headers,
+      body: form,
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({ error: res.statusText }));
+      throw new Error(body.error ?? `Upload failed (${res.status})`);
+    }
+    return (await res.json()) as { item: ItemDetail };
+  },
+
+  getItemBibtex: (id: string) =>
+    apiFetch<{ bibtex: string }>(
+      `/api/items/${encodeURIComponent(id)}/bibtex`,
+    ),
+
+  openPdfFile: async (fileId: string): Promise<void> => {
+    const token = getSavedToken();
+    const headers = new Headers();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const res = await fetch(`/api/files/${encodeURIComponent(fileId)}`, {
+      headers,
+    });
+    if (!res.ok) {
+      throw new Error(`PDF 열기 실패 (${res.status})`);
+    }
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    window.open(blobUrl, "_blank", "noopener,noreferrer");
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+  },
+
   getItem: (id: string) =>
     apiFetch<{ item: ItemDetail }>(`/api/items/${encodeURIComponent(id)}`),
 
