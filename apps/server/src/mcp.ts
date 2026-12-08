@@ -44,13 +44,13 @@ export function createMcpServer(service: KnowledgeService): McpServer {
 
   server.tool(
     "inspect_url",
-    "Step 1 of saving any URL (GitHub repo, arXiv paper, YouTube video, blog article, or bookmark). Auto-routes the URL to the right extractor, captures a clean content snapshot + metadata, AND returns existing related items already in the archive. After inspecting, synthesize structured fields and relation edges, then call save_item.",
+    "Step 1 of saving any URL or academic identifier (GitHub repo, DOI 10.xxxx/..., arXiv, OpenReview, Semantic Scholar, HuggingFace Papers, YouTube video, blog article, or bookmark). Auto-routes to the right extractor, captures a clean content snapshot + metadata, AND returns existing related items already in the archive. After inspecting, synthesize structured fields and relation edges, then call save_item.",
     {
       url: z
         .string()
         .min(1)
         .describe(
-          "Any URL (GitHub, arXiv, YouTube, web article) or GitHub owner/repo slug",
+          "Any URL (GitHub, DOI, arXiv, OpenReview, Semantic Scholar, HF Papers, YouTube, web article), bare DOI (10.xxxx/...), or GitHub owner/repo slug",
         ),
     },
     async ({ url }) => {
@@ -244,6 +244,26 @@ export function createMcpServer(service: KnowledgeService): McpServer {
     async ({ goalOrItem }) => {
       const suggestion = await service.suggestPipeline(goalOrItem);
       return jsonResult(suggestion);
+    },
+  );
+
+  server.tool(
+    "import_bibtex",
+    "Import one or more academic papers from a raw BibTeX (.bib) string into Weft as paper items, indexing their titles, authors, venues, DOIs, and abstracts.",
+    {
+      bibtex: z.string().min(1).describe("Raw BibTeX string (@article{...}, @inproceedings{...})"),
+      whyInteresting: z
+        .string()
+        .default("")
+        .describe("Optional note applied to imported entries"),
+      tags: z.array(z.string()).default([]).describe("Optional extra tags"),
+    },
+    async ({ bibtex, whyInteresting, tags }) => {
+      const result = await service.importBibtex(bibtex, {
+        whyInteresting,
+        tags,
+      });
+      return jsonResult(result);
     },
   );
 

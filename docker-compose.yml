@@ -53,6 +53,9 @@ services:
       COHERE_RERANK_MODEL: ${COHERE_RERANK_MODEL:-rerank-v3.5}
       TEI_RERANK_URL: ${TEI_RERANK_URL:-http://tei-rerank:80}
       WEB_DIST_DIR: /app/apps/web/dist
+      FILES_DIR: /app/data/files
+    volumes:
+      - weft_files:/app/data/files
 
   # Optional local AI stack: run with `docker compose --profile local-ai up -d`
   ollama:
@@ -78,5 +81,6 @@ services:
 
 volumes:
   pgdata:
+  weft_files:
   ollama_data:
   tei_data:

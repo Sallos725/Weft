@@ -26,6 +26,7 @@ export interface CreateAppOptions {
   settings?: RuntimeSettingsManager;
   apiToken?: string;
   webDistDir?: string;
+  filesDir?: string;
   meta: ApiMeta | (() => ApiMeta);
 }
 
@@ -111,7 +112,10 @@ export function createApp(options: CreateAppOptions): Hono {
     typeof options.meta === "function" ? options.meta : () => options.meta as ApiMeta;
 
   // REST API for Web Dashboard, Bookmarklet & Mobile Shortcuts
-  app.route("/api", createApiRouter(options.service, getMeta, options.settings));
+  app.route(
+    "/api",
+    createApiRouter(options.service, getMeta, options.settings, options.filesDir),
+  );
 
   // Optional static Web UI serving (for single-container Docker deployment)
   if (options.webDistDir && existsSync(options.webDistDir)) {

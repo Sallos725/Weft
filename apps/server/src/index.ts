@@ -15,6 +15,7 @@ async function main() {
   const host = process.env.HOST ?? "0.0.0.0";
   const apiToken = process.env.API_TOKEN || undefined;
   const webDistDir = process.env.WEB_DIST_DIR || undefined;
+  const filesDir = process.env.FILES_DIR || "./data/files";
 
   if (!apiToken) {
     console.warn(
@@ -41,6 +42,7 @@ async function main() {
     settings: settingsManager,
     apiToken,
     webDistDir,
+    filesDir,
     meta: () => {
       const s = settingsManager.getMaskedSettings();
       return {

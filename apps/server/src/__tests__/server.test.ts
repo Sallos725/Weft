@@ -147,6 +147,7 @@ describe("HTTP server auth, settings, and MCP routing", () => {
     const toolNames = body.result?.tools?.map((t) => t.name) ?? [];
     expect(toolNames).toContain("inspect_url");
     expect(toolNames).toContain("save_item");
+    expect(toolNames).toContain("import_bibtex");
     expect(toolNames).toContain("search_items");
     expect(toolNames).toContain("suggest_pipeline");
   });
