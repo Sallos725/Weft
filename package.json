@@ -1,0 +1,17 @@
+{
+  "name": "repo-subscriber",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:server": "pnpm --filter @repo-subscriber/server dev",
+    "dev:web": "pnpm --filter @repo-subscriber/web dev",
+    "build": "pnpm --filter @repo-subscriber/core build && pnpm --filter @repo-subscriber/server build && pnpm --filter @repo-subscriber/web build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "db:migrate": "pnpm --filter @repo-subscriber/core db:migrate"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

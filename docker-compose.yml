@@ -1,0 +1,80 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: repo-subscriber-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-repo_sub}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-repo_sub_password}
+      POSTGRES_DB: ${POSTGRES_DB:-repo_subscriber}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-repo_sub} -d ${POSTGRES_DB:-repo_subscriber}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: repo-subscriber-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${PORT:-3456}:3456"
+    environment:
+      PORT: 3456
+      HOST: 0.0.0.0
+      DATABASE_URL: postgres://${POSTGRES_USER:-repo_sub}:${POSTGRES_PASSWORD:-repo_sub_password}@postgres:5432/${POSTGRES_DB:-repo_subscriber}
+      API_TOKEN: ${API_TOKEN:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      WEB_READER_FALLBACK_URL: ${WEB_READER_FALLBACK_URL:-}
+      WEB_READER_API_KEY: ${WEB_READER_API_KEY:-}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-gemini}
+      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-1024}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-001}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_EMBEDDING_MODEL: ${OPENAI_EMBEDDING_MODEL:-text-embedding-3-small}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-bge-m3}
+      RERANKER_PROVIDER: ${RERANKER_PROVIDER:-jina}
+      JINA_API_KEY: ${JINA_API_KEY:-}
+      JINA_RERANK_MODEL: ${JINA_RERANK_MODEL:-jina-reranker-v2-base-multilingual}
+      COHERE_API_KEY: ${COHERE_API_KEY:-}
+      COHERE_RERANK_MODEL: ${COHERE_RERANK_MODEL:-rerank-v3.5}
+      TEI_RERANK_URL: ${TEI_RERANK_URL:-http://tei-rerank:80}
+      WEB_DIST_DIR: /app/apps/web/dist
+
+  # Optional local AI stack: run with `docker compose --profile local-ai up -d`
+  ollama:
+    image: ollama/ollama:latest
+    container_name: repo-subscriber-ollama
+    profiles: ["local-ai"]
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+  tei-rerank:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.6
+    container_name: repo-subscriber-tei-rerank
+    profiles: ["local-ai"]
+    restart: unless-stopped
+    command: ["--model-id", "BAAI/bge-reranker-v2-m3", "--port", "80"]
+    ports:
+      - "8081:80"
+    volumes:
+      - tei_data:/data
+
+volumes:
+  pgdata:
+  ollama_data:
+  tei_data:
