@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import type { CoreConfig } from "../config.js";
+import {
+  type CoreConfig,
+  coreConfigToRuntimeSettings,
+  DEFAULT_EMBEDDING_ENDPOINTS,
+  DEFAULT_EMBEDDING_MODELS,
+  type RuntimeSettings,
+} from "../config.js";
 
 export type EmbeddingTaskType = "document" | "query";
 
@@ -25,9 +31,13 @@ function resizeVector(vec: number[], targetDim: number): number[] {
   return l2Normalize(padded);
 }
 
-/**
- * Deterministic token/trigram-hash embedding provider for tests or offline/no-key mode.
- */
+function resolveEndpoint(baseUrl: string, suffix: string): string {
+  const clean = baseUrl.trim().replace(/\/+$/, "");
+  if (!clean) return suffix;
+  if (clean.endsWith(suffix)) return clean;
+  return `${clean}${suffix}`;
+}
+
 export class MockEmbeddingProvider implements EmbeddingProvider {
   readonly name = "mock";
   readonly dimensions: number;
@@ -42,7 +52,9 @@ export class MockEmbeddingProvider implements EmbeddingProvider {
       const normalized = text.toLowerCase().trim();
       if (!normalized) return vec;
 
-      const tokens = normalized.split(/[\s/_,.:;!?()[\]{}<>|"'`-]+/).filter(Boolean);
+      const tokens = normalized
+        .split(/[\s/_,.:;!?()[\]{}<>|"'`-]+/)
+        .filter(Boolean);
       const features = new Set<string>(tokens);
       for (const tok of tokens) {
         if (tok.length >= 3) {
@@ -68,11 +80,21 @@ export class GeminiEmbeddingProvider implements EmbeddingProvider {
   readonly dimensions: number;
   private readonly apiKey: string;
   private readonly model: string;
+  private readonly baseUrl: string;
 
-  constructor(apiKey: string, model: string, dimensions = 1024) {
+  constructor(
+    apiKey: string,
+    model: string,
+    dimensions = 1024,
+    baseUrl = DEFAULT_EMBEDDING_ENDPOINTS.gemini,
+  ) {
     this.apiKey = apiKey;
-    this.model = model;
+    this.model = model || DEFAULT_EMBEDDING_MODELS.gemini;
     this.dimensions = dimensions;
+    this.baseUrl = (baseUrl || DEFAULT_EMBEDDING_ENDPOINTS.gemini).replace(
+      /\/+$/,
+      "",
+    );
   }
 
   async embedBatch(
@@ -87,7 +109,7 @@ export class GeminiEmbeddingProvider implements EmbeddingProvider {
       : `models/${this.model}`;
 
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/${modelPath}:batchEmbedContents?key=${encodeURIComponent(this.apiKey)}`,
+      `${this.baseUrl}/${modelPath}:batchEmbedContents?key=${encodeURIComponent(this.apiKey)}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -101,6 +123,7 @@ export class GeminiEmbeddingProvider implements EmbeddingProvider {
             },
           })),
         }),
+        signal: AbortSignal.timeout(20000),
       },
     );
 
@@ -123,36 +146,53 @@ export class GeminiEmbeddingProvider implements EmbeddingProvider {
 }
 
 export class OpenAIEmbeddingProvider implements EmbeddingProvider {
-  readonly name = "openai";
+  readonly name: string;
   readonly dimensions: number;
   private readonly apiKey: string;
   private readonly model: string;
+  private readonly endpoint: string;
 
-  constructor(apiKey: string, model: string, dimensions = 1024) {
+  constructor(
+    apiKey: string,
+    model: string,
+    dimensions = 1024,
+    baseUrl = DEFAULT_EMBEDDING_ENDPOINTS.openai,
+    providerLabel = "openai",
+  ) {
+    this.name = providerLabel;
     this.apiKey = apiKey;
-    this.model = model;
+    this.model = model || DEFAULT_EMBEDDING_MODELS.openai;
     this.dimensions = dimensions;
+    this.endpoint = resolveEndpoint(
+      baseUrl || DEFAULT_EMBEDDING_ENDPOINTS.openai,
+      "/embeddings",
+    );
   }
 
   async embedBatch(texts: string[]): Promise<number[][]> {
     if (texts.length === 0) return [];
-    const res = await fetch("https://api.openai.com/v1/embeddings", {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (this.apiKey) {
+      headers.Authorization = `Bearer ${this.apiKey}`;
+    }
+
+    const res = await fetch(this.endpoint, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
-      },
+      headers,
       body: JSON.stringify({
         model: this.model,
         input: texts.map((t) => t || " "),
         dimensions: this.dimensions,
       }),
+      signal: AbortSignal.timeout(20000),
     });
 
     if (!res.ok) {
       const errBody = await res.text().catch(() => "");
       throw new Error(
-        `OpenAI embedding failed (${res.status}): ${errBody.slice(0, 300)}`,
+        `${this.name} embedding failed (${res.status}): ${errBody.slice(0, 300)}`,
       );
     }
 
@@ -160,7 +200,70 @@ export class OpenAIEmbeddingProvider implements EmbeddingProvider {
       data?: Array<{ index: number; embedding: number[] }>;
     };
     if (!data.data) {
-      throw new Error("OpenAI embedding returned empty data");
+      throw new Error(`${this.name} embedding returned empty data`);
+    }
+
+    return data.data
+      .sort((a, b) => a.index - b.index)
+      .map((item) => resizeVector(item.embedding, this.dimensions));
+  }
+}
+
+export class JinaEmbeddingProvider implements EmbeddingProvider {
+  readonly name = "jina";
+  readonly dimensions: number;
+  private readonly apiKey: string;
+  private readonly model: string;
+  private readonly endpoint: string;
+
+  constructor(
+    apiKey: string,
+    model: string,
+    dimensions = 1024,
+    baseUrl = DEFAULT_EMBEDDING_ENDPOINTS.jina,
+  ) {
+    this.apiKey = apiKey;
+    this.model = model || DEFAULT_EMBEDDING_MODELS.jina;
+    this.dimensions = dimensions;
+    this.endpoint = resolveEndpoint(
+      baseUrl || DEFAULT_EMBEDDING_ENDPOINTS.jina,
+      "/embeddings",
+    );
+  }
+
+  async embedBatch(
+    texts: string[],
+    taskType: EmbeddingTaskType = "document",
+  ): Promise<number[][]> {
+    if (texts.length === 0) return [];
+    const res = await fetch(this.endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${this.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: this.model,
+        task: taskType === "query" ? "retrieval.query" : "retrieval.passage",
+        dimensions: this.dimensions,
+        normalized: true,
+        input: texts.map((t) => t || " "),
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      throw new Error(
+        `Jina embedding failed (${res.status}): ${errBody.slice(0, 300)}`,
+      );
+    }
+
+    const data = (await res.json()) as {
+      data?: Array<{ index: number; embedding: number[] }>;
+    };
+    if (!data.data) {
+      throw new Error("Jina embedding returned empty data");
     }
 
     return data.data
@@ -172,24 +275,32 @@ export class OpenAIEmbeddingProvider implements EmbeddingProvider {
 export class OllamaEmbeddingProvider implements EmbeddingProvider {
   readonly name = "ollama";
   readonly dimensions: number;
-  private readonly baseUrl: string;
+  private readonly endpoint: string;
   private readonly model: string;
 
-  constructor(baseUrl: string, model: string, dimensions = 1024) {
-    this.baseUrl = baseUrl.replace(/\/+$/, "");
-    this.model = model;
+  constructor(
+    baseUrl: string,
+    model: string,
+    dimensions = 1024,
+  ) {
+    this.endpoint = resolveEndpoint(
+      baseUrl || DEFAULT_EMBEDDING_ENDPOINTS.ollama,
+      "/api/embed",
+    );
+    this.model = model || DEFAULT_EMBEDDING_MODELS.ollama;
     this.dimensions = dimensions;
   }
 
   async embedBatch(texts: string[]): Promise<number[][]> {
     if (texts.length === 0) return [];
-    const res = await fetch(`${this.baseUrl}/api/embed`, {
+    const res = await fetch(this.endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model: this.model,
         input: texts.map((t) => t || " "),
       }),
+      signal: AbortSignal.timeout(25000),
     });
 
     if (!res.ok) {
@@ -208,40 +319,82 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
   }
 }
 
-export function createEmbeddingProvider(config: CoreConfig): EmbeddingProvider {
-  switch (config.embeddingProvider) {
+export function createEmbeddingProviderFromSettings(
+  settings: RuntimeSettings,
+  options: { strict?: boolean } = {},
+): EmbeddingProvider {
+  const {
+    embeddingProvider,
+    embeddingApiKey,
+    embeddingModel,
+    embeddingBaseUrl,
+    embeddingDimensions,
+  } = settings;
+
+  const missingKey = (label: string) => {
+    if (options.strict) {
+      throw new Error(`${label} API 키가 설정되지 않았습니다.`);
+    }
+    console.warn(
+      `[embedding] ${label} API key not set — falling back to mock embedding provider.`,
+    );
+    return new MockEmbeddingProvider(embeddingDimensions);
+  };
+
+  switch (embeddingProvider) {
     case "gemini":
-      if (!config.geminiApiKey) {
-        console.warn(
-          "[embedding] GEMINI_API_KEY not set — falling back to mock embedding provider.",
-        );
-        return new MockEmbeddingProvider(config.embeddingDimensions);
-      }
+      if (!embeddingApiKey) return missingKey("Gemini");
       return new GeminiEmbeddingProvider(
-        config.geminiApiKey,
-        config.geminiEmbeddingModel,
-        config.embeddingDimensions,
+        embeddingApiKey,
+        embeddingModel,
+        embeddingDimensions,
+        embeddingBaseUrl,
       );
     case "openai":
-      if (!config.openaiApiKey) {
-        console.warn(
-          "[embedding] OPENAI_API_KEY not set — falling back to mock embedding provider.",
-        );
-        return new MockEmbeddingProvider(config.embeddingDimensions);
-      }
+      if (!embeddingApiKey) return missingKey("OpenAI");
       return new OpenAIEmbeddingProvider(
-        config.openaiApiKey,
-        config.openaiEmbeddingModel,
-        config.embeddingDimensions,
+        embeddingApiKey,
+        embeddingModel,
+        embeddingDimensions,
+        embeddingBaseUrl,
+        "openai",
+      );
+    case "jina":
+      if (!embeddingApiKey) return missingKey("Jina");
+      return new JinaEmbeddingProvider(
+        embeddingApiKey,
+        embeddingModel,
+        embeddingDimensions,
+        embeddingBaseUrl,
       );
     case "ollama":
       return new OllamaEmbeddingProvider(
-        config.ollamaBaseUrl,
-        config.ollamaEmbeddingModel,
-        config.embeddingDimensions,
+        embeddingBaseUrl,
+        embeddingModel,
+        embeddingDimensions,
+      );
+    case "custom":
+      if (!embeddingBaseUrl) {
+        if (options.strict) {
+          throw new Error("Custom embedding Endpoint URL을 입력해주세요.");
+        }
+        return new MockEmbeddingProvider(embeddingDimensions);
+      }
+      return new OpenAIEmbeddingProvider(
+        embeddingApiKey,
+        embeddingModel,
+        embeddingDimensions,
+        embeddingBaseUrl,
+        "custom",
       );
     case "mock":
     default:
-      return new MockEmbeddingProvider(config.embeddingDimensions);
+      return new MockEmbeddingProvider(embeddingDimensions);
   }
+}
+
+export function createEmbeddingProvider(config: CoreConfig): EmbeddingProvider {
+  return createEmbeddingProviderFromSettings(
+    coreConfigToRuntimeSettings(config),
+  );
 }

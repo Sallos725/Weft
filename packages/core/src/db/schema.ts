@@ -86,6 +86,14 @@ export const itemTags = pgTable(
   (table) => [primaryKey({ columns: [table.itemId, table.tagId] })],
 );
 
+export const appSettings = pgTable("app_settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").$type<Record<string, unknown>>().notNull().default({}),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
 export const itemRelations = pgTable(
   "item_relations",
   {

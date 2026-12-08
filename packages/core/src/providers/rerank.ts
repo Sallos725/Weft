@@ -1,4 +1,10 @@
-import type { CoreConfig } from "../config.js";
+import {
+  type CoreConfig,
+  coreConfigToRuntimeSettings,
+  DEFAULT_RERANK_ENDPOINTS,
+  DEFAULT_RERANK_MODELS,
+  type RuntimeSettings,
+} from "../config.js";
 
 export interface RerankDocument {
   id: string;
@@ -20,6 +26,13 @@ export interface RerankerProvider {
   ): Promise<RerankItem[]>;
 }
 
+function resolveEndpoint(baseUrl: string, suffix: string): string {
+  const clean = baseUrl.trim().replace(/\/+$/, "");
+  if (!clean) return suffix;
+  if (clean.endsWith(suffix)) return clean;
+  return `${clean}${suffix}`;
+}
+
 export class NoopRerankerProvider implements RerankerProvider {
   readonly name = "none";
 
@@ -37,13 +50,24 @@ export class NoopRerankerProvider implements RerankerProvider {
 }
 
 export class JinaRerankerProvider implements RerankerProvider {
-  readonly name = "jina";
+  readonly name: string;
   private readonly apiKey: string;
   private readonly model: string;
+  private readonly endpoint: string;
 
-  constructor(apiKey: string, model: string) {
+  constructor(
+    apiKey: string,
+    model: string,
+    baseUrl = DEFAULT_RERANK_ENDPOINTS.jina,
+    providerLabel = "jina",
+  ) {
+    this.name = providerLabel;
     this.apiKey = apiKey;
-    this.model = model;
+    this.model = model || DEFAULT_RERANK_MODELS.jina;
+    this.endpoint = resolveEndpoint(
+      baseUrl || DEFAULT_RERANK_ENDPOINTS.jina,
+      "/rerank",
+    );
   }
 
   async rerank(
@@ -52,35 +76,44 @@ export class JinaRerankerProvider implements RerankerProvider {
     topN: number,
   ): Promise<RerankItem[]> {
     if (documents.length === 0) return [];
-    const res = await fetch("https://api.jina.ai/v1/rerank", {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (this.apiKey) {
+      headers.Authorization = `Bearer ${this.apiKey}`;
+    }
+
+    const res = await fetch(this.endpoint, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
-      },
+      headers,
       body: JSON.stringify({
         model: this.model,
         query,
         top_n: Math.min(topN, documents.length),
         documents: documents.map((d) => d.text),
       }),
+      signal: AbortSignal.timeout(20000),
     });
 
     if (!res.ok) {
       const errBody = await res.text().catch(() => "");
       throw new Error(
-        `Jina rerank failed (${res.status}): ${errBody.slice(0, 300)}`,
+        `${this.name} rerank failed (${res.status}): ${errBody.slice(0, 300)}`,
       );
     }
 
     const data = (await res.json()) as {
-      results?: Array<{ index: number; relevance_score: number }>;
+      results?: Array<{
+        index: number;
+        relevance_score?: number;
+        score?: number;
+      }>;
     };
 
     return (data.results ?? []).map((item) => ({
       id: documents[item.index].id,
       index: item.index,
-      score: item.relevance_score,
+      score: item.relevance_score ?? item.score ?? 0,
     }));
   }
 }
@@ -89,10 +122,19 @@ export class CohereRerankerProvider implements RerankerProvider {
   readonly name = "cohere";
   private readonly apiKey: string;
   private readonly model: string;
+  private readonly endpoint: string;
 
-  constructor(apiKey: string, model: string) {
+  constructor(
+    apiKey: string,
+    model: string,
+    baseUrl = DEFAULT_RERANK_ENDPOINTS.cohere,
+  ) {
     this.apiKey = apiKey;
-    this.model = model;
+    this.model = model || DEFAULT_RERANK_MODELS.cohere;
+    this.endpoint = resolveEndpoint(
+      baseUrl || DEFAULT_RERANK_ENDPOINTS.cohere,
+      "/rerank",
+    );
   }
 
   async rerank(
@@ -101,7 +143,7 @@ export class CohereRerankerProvider implements RerankerProvider {
     topN: number,
   ): Promise<RerankItem[]> {
     if (documents.length === 0) return [];
-    const res = await fetch("https://api.cohere.com/v2/rerank", {
+    const res = await fetch(this.endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -113,6 +155,7 @@ export class CohereRerankerProvider implements RerankerProvider {
         top_n: Math.min(topN, documents.length),
         documents: documents.map((d) => d.text),
       }),
+      signal: AbortSignal.timeout(20000),
     });
 
     if (!res.ok) {
@@ -134,15 +177,17 @@ export class CohereRerankerProvider implements RerankerProvider {
   }
 }
 
-/**
- * Local HuggingFace Text Embeddings Inference (TEI) reranker (e.g. BAAI/bge-reranker-v2-m3).
- */
 export class TeiRerankerProvider implements RerankerProvider {
   readonly name = "tei";
-  private readonly baseUrl: string;
+  private readonly endpoint: string;
+  private readonly apiKey: string;
 
-  constructor(baseUrl: string) {
-    this.baseUrl = baseUrl.replace(/\/+$/, "");
+  constructor(baseUrl: string, apiKey = "") {
+    this.endpoint = resolveEndpoint(
+      baseUrl || DEFAULT_RERANK_ENDPOINTS.tei,
+      "/rerank",
+    );
+    this.apiKey = apiKey;
   }
 
   async rerank(
@@ -151,14 +196,22 @@ export class TeiRerankerProvider implements RerankerProvider {
     topN: number,
   ): Promise<RerankItem[]> {
     if (documents.length === 0) return [];
-    const res = await fetch(`${this.baseUrl}/rerank`, {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (this.apiKey) {
+      headers.Authorization = `Bearer ${this.apiKey}`;
+    }
+
+    const res = await fetch(this.endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({
         query,
         texts: documents.map((d) => d.text),
         truncate: true,
       }),
+      signal: AbortSignal.timeout(20000),
     });
 
     if (!res.ok) {
@@ -180,31 +233,62 @@ export class TeiRerankerProvider implements RerankerProvider {
   }
 }
 
-export function createRerankerProvider(config: CoreConfig): RerankerProvider {
-  switch (config.rerankerProvider) {
+export function createRerankerProviderFromSettings(
+  settings: RuntimeSettings,
+  options: { strict?: boolean } = {},
+): RerankerProvider {
+  const { rerankerProvider, rerankerApiKey, rerankerModel, rerankerBaseUrl } =
+    settings;
+
+  const missingKey = (label: string) => {
+    if (options.strict) {
+      throw new Error(`${label} API 키가 설정되지 않았습니다.`);
+    }
+    console.warn(
+      `[rerank] ${label} API key not set — falling back to noop reranker.`,
+    );
+    return new NoopRerankerProvider();
+  };
+
+  switch (rerankerProvider) {
     case "jina":
-      if (!config.jinaApiKey) {
-        console.warn(
-          "[rerank] JINA_API_KEY not set — falling back to noop reranker.",
-        );
-        return new NoopRerankerProvider();
-      }
-      return new JinaRerankerProvider(config.jinaApiKey, config.jinaRerankModel);
+      if (!rerankerApiKey) return missingKey("Jina");
+      return new JinaRerankerProvider(
+        rerankerApiKey,
+        rerankerModel,
+        rerankerBaseUrl,
+        "jina",
+      );
     case "cohere":
-      if (!config.cohereApiKey) {
-        console.warn(
-          "[rerank] COHERE_API_KEY not set — falling back to noop reranker.",
-        );
-        return new NoopRerankerProvider();
-      }
+      if (!rerankerApiKey) return missingKey("Cohere");
       return new CohereRerankerProvider(
-        config.cohereApiKey,
-        config.cohereRerankModel,
+        rerankerApiKey,
+        rerankerModel,
+        rerankerBaseUrl,
       );
     case "tei":
-      return new TeiRerankerProvider(config.teiRerankUrl);
+      return new TeiRerankerProvider(rerankerBaseUrl, rerankerApiKey);
+    case "custom":
+      if (!rerankerBaseUrl) {
+        if (options.strict) {
+          throw new Error("Custom rerank Endpoint URL을 입력해주세요.");
+        }
+        return new NoopRerankerProvider();
+      }
+      return new JinaRerankerProvider(
+        rerankerApiKey,
+        rerankerModel,
+        rerankerBaseUrl,
+        "custom",
+      );
     case "none":
     default:
       return new NoopRerankerProvider();
   }
+}
+
+export function createRerankerProvider(config: CoreConfig): RerankerProvider {
+  return createRerankerProviderFromSettings(
+    coreConfigToRuntimeSettings(config),
+  );
 }

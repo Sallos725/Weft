@@ -86,24 +86,39 @@ function computeTokenOverlap(a: string[], b: string[]): {
 export interface KnowledgeServiceDeps {
   db: Database;
   pool: Pool;
-  ingestor: UrlIngestorRouter;
-  embedding: EmbeddingProvider;
-  reranker: RerankerProvider;
+  ingestor: UrlIngestorRouter | (() => UrlIngestorRouter);
+  embedding: EmbeddingProvider | (() => EmbeddingProvider);
+  reranker: RerankerProvider | (() => RerankerProvider);
 }
 
 export class KnowledgeService {
   private readonly db: Database;
   private readonly pool: Pool;
-  private readonly ingestor: UrlIngestorRouter;
-  private readonly embedding: EmbeddingProvider;
-  private readonly reranker: RerankerProvider;
+  private readonly getIngestor: () => UrlIngestorRouter;
+  private readonly getEmbedding: () => EmbeddingProvider;
+  private readonly getReranker: () => RerankerProvider;
 
   constructor(deps: KnowledgeServiceDeps) {
     this.db = deps.db;
     this.pool = deps.pool;
-    this.ingestor = deps.ingestor;
-    this.embedding = deps.embedding;
-    this.reranker = deps.reranker;
+    this.getIngestor =
+      typeof deps.ingestor === "function" ? deps.ingestor : () => deps.ingestor as UrlIngestorRouter;
+    this.getEmbedding =
+      typeof deps.embedding === "function" ? deps.embedding : () => deps.embedding as EmbeddingProvider;
+    this.getReranker =
+      typeof deps.reranker === "function" ? deps.reranker : () => deps.reranker as RerankerProvider;
+  }
+
+  private get ingestor(): UrlIngestorRouter {
+    return this.getIngestor();
+  }
+
+  private get embedding(): EmbeddingProvider {
+    return this.getEmbedding();
+  }
+
+  private get reranker(): RerankerProvider {
+    return this.getReranker();
   }
 
   private async resolveItemRow(idOrKey: string) {
@@ -1329,5 +1344,73 @@ export class KnowledgeService {
     }));
 
     return { nodes, edges };
+  }
+
+  async reindexAllItems(): Promise<{
+    total: number;
+    reindexed: number;
+    failed: number;
+    provider: string;
+    durationMs: number;
+  }> {
+    const started = Date.now();
+    const rows = await this.db.select().from(items);
+    const tagMap = await this.fetchTagsByItemIds(rows.map((r) => r.id));
+
+    let reindexed = 0;
+    let failed = 0;
+    const activeProvider = this.embedding;
+
+    for (const row of rows) {
+      try {
+        const texts = buildEmbeddingTexts({
+          kind: row.kind as ItemKind,
+          title: row.title,
+          url: row.url,
+          description: row.description,
+          summary: row.summary,
+          keyFeatures: row.keyFeatures ?? [],
+          techStack: row.techStack ?? [],
+          contentSnapshot: row.contentSnapshot,
+          whyInteresting: row.whyInteresting,
+          integrationIdeas: row.integrationIdeas,
+          notes: row.notes,
+          highlights: row.metadata?.highlights,
+          tags: tagMap.get(row.id) ?? [],
+          inputs: row.inputs ?? [],
+          outputs: row.outputs ?? [],
+        });
+
+        const [factEmbedding, contextEmbedding, ioEmbedding] =
+          await activeProvider.embedBatch(
+            [texts.factText, texts.contextText, texts.ioText],
+            "document",
+          );
+
+        await this.db
+          .update(items)
+          .set({
+            factEmbedding,
+            contextEmbedding,
+            ioEmbedding,
+          })
+          .where(eq(items.id, row.id));
+        reindexed++;
+      } catch (err) {
+        failed++;
+        console.warn(
+          `[reindexAllItems] Failed for ${row.canonicalKey}:`,
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+
+    return {
+      total: rows.length,
+      reindexed,
+      failed,
+      provider: activeProvider.name,
+      durationMs: Date.now() - started,
+    };
   }
 }

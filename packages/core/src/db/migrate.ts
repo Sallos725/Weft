@@ -78,6 +78,14 @@ export async function runMigrations(
     `);
 
     await client.query(`
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key TEXT PRIMARY KEY,
+        value JSONB NOT NULL DEFAULT '{}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
+    await client.query(`
       CREATE INDEX IF NOT EXISTS items_kind_status_idx
         ON items (kind, status);
     `);

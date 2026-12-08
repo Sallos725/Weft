@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vitest";
+import {
+  coreConfigToRuntimeSettings,
+  loadCoreConfig,
+  maskSecret,
+} from "../config.js";
 import { parseGitHubUrl } from "../github/fetcher.js";
 import {
   classifyUrl,
@@ -6,8 +11,14 @@ import {
   extractYouTubeId,
   normalizeWebUrl,
 } from "../ingestors/router.js";
-import { MockEmbeddingProvider } from "../providers/embedding.js";
-import { NoopRerankerProvider } from "../providers/rerank.js";
+import {
+  createEmbeddingProviderFromSettings,
+  MockEmbeddingProvider,
+} from "../providers/embedding.js";
+import {
+  createRerankerProviderFromSettings,
+  NoopRerankerProvider,
+} from "../providers/rerank.js";
 import {
   buildEmbeddingTexts,
   fuseWithRrf,
@@ -160,5 +171,27 @@ describe("embedding & rerank providers", () => {
     );
     expect(ranked).toHaveLength(1);
     expect(ranked[0].id).toBe("1");
+  });
+
+  it("masks API keys safely and instantiates Jina / custom providers from runtime settings", () => {
+    expect(maskSecret("")).toBe("");
+    expect(maskSecret("short")).toBe("••••••••");
+    expect(maskSecret("jina_1234567890abcdef")).toBe("jina••••cdef");
+
+    const settings = coreConfigToRuntimeSettings(
+      loadCoreConfig({
+        EMBEDDING_PROVIDER: "jina",
+        JINA_API_KEY: "jina_test_key_1234",
+        RERANKER_PROVIDER: "jina",
+      }),
+    );
+
+    expect(settings.embeddingBaseUrl).toBe("https://api.jina.ai/v1/embeddings");
+    expect(settings.rerankerBaseUrl).toBe("https://api.jina.ai/v1/rerank");
+
+    const emb = createEmbeddingProviderFromSettings(settings, { strict: true });
+    const rrk = createRerankerProviderFromSettings(settings, { strict: true });
+    expect(emb.name).toBe("jina");
+    expect(rrk.name).toBe("jina");
   });
 });

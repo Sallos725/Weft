@@ -9,3 +9,4 @@ export * from "./providers/embedding.js";
 export * from "./providers/rerank.js";
 export * from "./search/rrf.js";
 export * from "./services/knowledge-service.js";
+export * from "./services/settings-service.js";
