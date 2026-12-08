@@ -27,6 +27,7 @@ flowchart LR
   - [ADR-0005: Unified Personal Knowledge Archive](docs/adr/0005-unified-knowledge-archive.md)
   - [ADR-0006: Runtime Settings & Custom Endpoints](docs/adr/0006-runtime-settings-and-custom-endpoints.md)
   - [ADR-0007: Academic Paper Ingestion, BibTeX & Local PDF Archive](docs/adr/0007-academic-papers-bibtex-and-pdf-archive.md)
+  - [ADR-0008: Optional Background LLM Auto-Enrichment](docs/adr/0008-optional-background-llm-enrichment.md)
 
 ---
 
