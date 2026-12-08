@@ -2,9 +2,12 @@ import {
   Background,
   Controls,
   type Edge,
+  Handle,
   MarkerType,
   MiniMap,
   type Node,
+  type NodeProps,
+  Position,
   ReactFlow,
   ReactFlowProvider,
   useEdgesState,
@@ -24,7 +27,7 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   buildClusterForceLayout,
   buildPipelineHierarchyLayout,
@@ -62,6 +65,98 @@ const KIND_HEX: Record<ItemKind, string> = {
 
 type LayoutMode = "cluster" | "pipeline";
 
+interface ItemNodeData extends Record<string, unknown> {
+  item: ItemSummary;
+  clusterColor: string;
+  degree: number;
+  isHighlighted: boolean;
+  isAnchor: boolean;
+  isLight: boolean;
+}
+
+interface HaloNodeData extends Record<string, unknown> {
+  label: string;
+  color: string;
+  count: number;
+}
+
+const GraphItemNode = memo(function GraphItemNode({ data }: NodeProps) {
+  const { item, clusterColor, degree, isHighlighted, isAnchor, isLight } =
+    data as ItemNodeData;
+
+  const subtitle =
+    item.inputs.length > 0 || item.outputs.length > 0
+      ? `${item.inputs[0] ?? "*"} -> ${item.outputs[0] ?? "*"}`
+      : item.metadata.language ?? item.metadata.siteName ?? item.status;
+
+  return (
+    <div
+      className={`graph-node-shell ${isAnchor ? "anchor" : ""} ${isHighlighted ? "" : "dimmed"}`}
+      style={{
+        background: isLight ? "#ffffff" : "#141418",
+        color: isLight ? "#18181b" : "#f4f4f5",
+        borderColor: isAnchor
+          ? clusterColor
+          : isLight
+            ? "rgba(15,23,42,0.14)"
+            : "rgba(255,255,255,0.11)",
+        borderStyle: item.status === "inbox" && !isAnchor ? "dashed" : "solid",
+        boxShadow: isAnchor
+          ? `0 0 0 3px ${clusterColor}33, 0 12px 28px rgba(0,0,0,0.42)`
+          : isLight
+            ? "0 3px 12px rgba(15,23,42,0.06)"
+            : "0 6px 20px rgba(0,0,0,0.32)",
+      }}
+    >
+      <Handle
+        type="target"
+        position={Position.Left}
+        className="graph-handle"
+        isConnectable={false}
+      />
+      <div
+        className="graph-node-card"
+        style={{ borderLeft: `3.5px solid ${clusterColor}` }}
+      >
+        <div className="graph-node-top">
+          <span
+            className="graph-node-kind"
+            style={{ color: KIND_HEX[item.kind] }}
+          >
+            <KindIcon kind={item.kind} size={11} />{" "}
+            {KIND_META[item.kind].short}
+          </span>
+          {degree > 0 && <span className="graph-degree-badge">{degree}</span>}
+        </div>
+        <div className="graph-node-title">{item.title}</div>
+        <div className="graph-node-io">{subtitle}</div>
+      </div>
+      <Handle
+        type="source"
+        position={Position.Right}
+        className="graph-handle"
+        isConnectable={false}
+      />
+    </div>
+  );
+});
+
+const ClusterHaloNode = memo(function ClusterHaloNode({ data }: NodeProps) {
+  const { label, color, count } = data as HaloNodeData;
+  return (
+    <div className="cluster-halo-label" style={{ color }}>
+      <span className="legend-dot" style={{ backgroundColor: color }} />
+      <span>{label}</span>
+      <span className="cluster-halo-count">{count}</span>
+    </div>
+  );
+});
+
+const NODE_TYPES = {
+  itemNode: GraphItemNode,
+  clusterHalo: ClusterHaloNode,
+};
+
 interface GraphViewProps {
   graph: GraphData;
   theme: "dark" | "light";
@@ -69,11 +164,10 @@ interface GraphViewProps {
   onOpenCapture: () => void;
 }
 
-function buildClusterGroupNodes(
+function computeHaloBounds(
   bodies: PositionedNode[],
   clusters: ClusterInfo[],
-  isLight: boolean,
-): Node[] {
+): Map<string, { x: number; y: number; width: number; height: number; cluster: ClusterInfo; count: number }> {
   const byCluster = new Map<string, PositionedNode[]>();
   for (const b of bodies) {
     const list = byCluster.get(b.clusterId) ?? [];
@@ -81,9 +175,12 @@ function buildClusterGroupNodes(
     byCluster.set(b.clusterId, list);
   }
 
-  const groupNodes: Node[] = [];
-  const CARD_W = 258;
-  const CARD_H = 104;
+  const result = new Map<
+    string,
+    { x: number; y: number; width: number; height: number; cluster: ClusterInfo; count: number }
+  >();
+  const CARD_W = 256;
+  const CARD_H = 102;
   const PAD_X = 36;
   const PAD_TOP = 46;
   const PAD_BOT = 30;
@@ -103,43 +200,17 @@ function buildClusterGroupNodes(
       if (m.y + CARD_H > maxY) maxY = m.y + CARD_H;
     }
 
-    const width = maxX - minX + PAD_X * 2;
-    const height = maxY - minY + PAD_TOP + PAD_BOT;
-
-    groupNodes.push({
-      id: `bg-${cluster.id}`,
-      position: { x: minX - PAD_X, y: minY - PAD_TOP },
-      draggable: false,
-      selectable: false,
-      focusable: false,
-      zIndex: -10,
-      data: {
-        label: (
-          <div className="cluster-halo-label" style={{ color: cluster.color }}>
-            <span
-              className="legend-dot"
-              style={{ backgroundColor: cluster.color }}
-            />
-            <span>{cluster.label}</span>
-            <span className="cluster-halo-count">{members.length}</span>
-          </div>
-        ),
-      },
-      style: {
-        width,
-        height,
-        borderRadius: 20,
-        background: isLight
-          ? `${cluster.color}0d`
-          : `${cluster.color}10`,
-        border: `1px dashed ${cluster.color}48`,
-        pointerEvents: "none",
-        padding: 0,
-      },
+    result.set(`bg-${cluster.id}`, {
+      x: minX - PAD_X,
+      y: minY - PAD_TOP,
+      width: maxX - minX + PAD_X * 2,
+      height: maxY - minY + PAD_TOP + PAD_BOT,
+      cluster,
+      count: members.length,
     });
   }
 
-  return groupNodes;
+  return result;
 }
 
 function GraphCanvasInner({
@@ -159,6 +230,7 @@ function GraphCanvasInner({
   const [searchText, setSearchText] = useState("");
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -168,13 +240,11 @@ function GraphCanvasInner({
   const draggingIdRef = useRef<string | null>(null);
   const rafRef = useRef<number | null>(null);
 
-  // Detect communities across the full graph
   const { clusters, nodeClusterMap, degreeMap } = useMemo(
     () => detectClusters(graph.nodes, graph.edges),
     [graph.nodes, graph.edges],
   );
 
-  // Visible subset after kind + cluster filter
   const { visibleItems, visibleEdges } = useMemo(() => {
     const items = graph.nodes.filter((item) => {
       if (hiddenKinds.has(item.kind)) return false;
@@ -191,7 +261,6 @@ function GraphCanvasInner({
     return { visibleItems: items, visibleEdges: filteredEdges };
   }, [graph.nodes, graph.edges, hiddenKinds, activeClusterId, nodeClusterMap]);
 
-  // Adjacency lookup for 1-hop hover/click highlight
   const neighborMap = useMemo(() => {
     const map = new Map<string, Set<string>>();
     for (const item of visibleItems) map.set(item.id, new Set([item.id]));
@@ -202,7 +271,8 @@ function GraphCanvasInner({
     return map;
   }, [visibleItems, visibleEdges]);
 
-  const highlightAnchorId = hoveredId ?? focusedId;
+  // While dragging, lock highlight anchor to the dragged node to avoid hover flicker
+  const highlightAnchorId = draggingId ?? hoveredId ?? focusedId;
   const searchLower = searchText.trim().toLowerCase();
 
   const visibleClusters = useMemo(() => {
@@ -210,7 +280,7 @@ function GraphCanvasInner({
     return clusters.filter((c) => c.id === activeClusterId);
   }, [clusters, activeClusterId]);
 
-  const buildFlowNodes = useCallback(
+  const buildInitialFlowNodes = useCallback(
     (bodies: PositionedNode[]): Node[] => {
       const itemById = new Map(visibleItems.map((i) => [i.id, i]));
       const activeNeighbors = highlightAnchorId
@@ -223,7 +293,7 @@ function GraphCanvasInner({
           if (!item) return null;
           const cluster = nodeClusterMap.get(item.id);
           const clusterColor = cluster?.color ?? KIND_HEX[item.kind];
-          const deg = degreeMap.get(item.id) ?? 0;
+          const degree = degreeMap.get(item.id) ?? 0;
 
           const matchesSearch =
             !searchLower ||
@@ -233,73 +303,59 @@ function GraphCanvasInner({
           const isHighlighted = activeNeighbors
             ? activeNeighbors.has(item.id)
             : matchesSearch;
-
           const isAnchor = highlightAnchorId === item.id;
-          const subtitle =
-            item.inputs.length > 0 || item.outputs.length > 0
-              ? `${item.inputs[0] ?? "*"} -> ${item.outputs[0] ?? "*"}`
-              : item.metadata.language ?? item.metadata.siteName ?? item.status;
 
           return {
             id: item.id,
+            type: "itemNode",
             position: { x: body.x, y: body.y },
             draggable: true,
             zIndex: isAnchor ? 20 : isHighlighted ? 10 : 1,
             data: {
-              label: (
-                <div
-                  className="graph-node-card"
-                  style={{ borderLeft: `3.5px solid ${clusterColor}` }}
-                >
-                  <div className="graph-node-top">
-                    <span
-                      className="graph-node-kind"
-                      style={{ color: KIND_HEX[item.kind] }}
-                    >
-                      <KindIcon kind={item.kind} size={11} />{" "}
-                      {KIND_META[item.kind].short}
-                    </span>
-                    {deg > 0 && (
-                      <span className="graph-degree-badge">{deg}</span>
-                    )}
-                  </div>
-                  <div className="graph-node-title">{item.title}</div>
-                  <div className="graph-node-io">{subtitle}</div>
-                </div>
-              ),
               item,
-            },
-            style: {
-              background: isLight ? "#ffffff" : "#141418",
-              color: isLight ? "#18181b" : "#f4f4f5",
-              border: isAnchor
-                ? `2px solid ${clusterColor}`
-                : `1px ${item.status === "inbox" ? "dashed" : "solid"} ${isLight ? "rgba(15,23,42,0.14)" : "rgba(255,255,255,0.11)"}`,
-              borderRadius: 11,
-              width: 256,
-              padding: 0,
-              opacity: isHighlighted ? 1 : 0.16,
-              boxShadow: isAnchor
-                ? `0 0 0 4px ${clusterColor}28, 0 12px 30px rgba(0,0,0,0.45)`
-                : isLight
-                  ? "0 3px 12px rgba(15,23,42,0.06)"
-                  : "0 8px 22px rgba(0,0,0,0.34)",
-              transition:
-                draggingIdRef.current === item.id
-                  ? "none"
-                  : "opacity 0.16s ease, box-shadow 0.16s ease",
-              cursor: "grab",
-            },
+              clusterColor,
+              degree,
+              isHighlighted,
+              isAnchor,
+              isLight,
+            } satisfies ItemNodeData,
           };
         })
         .filter((n): n is Node => n !== null);
 
-      const halos =
-        showClusterHalos && layoutMode === "cluster"
-          ? buildClusterGroupNodes(bodies, visibleClusters, isLight)
-          : [];
+      const haloNodes: Node[] = [];
+      if (showClusterHalos && layoutMode === "cluster") {
+        const bounds = computeHaloBounds(bodies, visibleClusters);
+        for (const [id, b] of bounds.entries()) {
+          haloNodes.push({
+            id,
+            type: "clusterHalo",
+            position: { x: b.x, y: b.y },
+            draggable: false,
+            selectable: false,
+            focusable: false,
+            zIndex: -10,
+            data: {
+              label: b.cluster.label,
+              color: b.cluster.color,
+              count: b.count,
+            } satisfies HaloNodeData,
+            style: {
+              width: b.width,
+              height: b.height,
+              borderRadius: 20,
+              background: isLight
+                ? `${b.cluster.color}0d`
+                : `${b.cluster.color}10`,
+              border: `1px dashed ${b.cluster.color}48`,
+              pointerEvents: "none",
+              padding: 0,
+            },
+          });
+        }
+      }
 
-      return [...halos, ...cardNodes];
+      return [...haloNodes, ...cardNodes];
     },
     [
       visibleItems,
@@ -322,7 +378,6 @@ function GraphCanvasInner({
         !highlightAnchorId ||
         rel.sourceItemId === highlightAnchorId ||
         rel.targetItemId === highlightAnchorId;
-
       const showLabel = Boolean(highlightAnchorId && touchesAnchor);
 
       return {
@@ -337,9 +392,8 @@ function GraphCanvasInner({
             Boolean(highlightAnchorId)),
         style: {
           stroke: color,
-          strokeWidth: touchesAnchor ? (highlightAnchorId ? 2.6 : 1.7) : 1,
-          opacity: touchesAnchor ? (highlightAnchorId ? 0.96 : 0.52) : 0.08,
-          transition: "opacity 0.16s ease, stroke-width 0.16s ease",
+          strokeWidth: touchesAnchor ? (highlightAnchorId ? 2.5 : 1.7) : 1,
+          opacity: touchesAnchor ? (highlightAnchorId ? 0.96 : 0.5) : 0.08,
         },
         labelStyle: {
           fill: color,
@@ -385,10 +439,10 @@ function GraphCanvasInner({
       centroidsRef.current = new Map();
     }
 
-    setNodes(buildFlowNodes(bodiesRef.current));
+    setNodes(buildInitialFlowNodes(bodiesRef.current));
     setEdges(buildFlowEdges());
     requestAnimationFrame(() => {
-      void fitView({ padding: 0.16, duration: 360 });
+      void fitView({ padding: 0.16, duration: 320 });
     });
   }, [
     layoutMode,
@@ -396,43 +450,141 @@ function GraphCanvasInner({
     visibleEdges,
     visibleClusters,
     nodeClusterMap,
-    buildFlowNodes,
+    buildInitialFlowNodes,
     buildFlowEdges,
     setNodes,
     setEdges,
     fitView,
   ]);
 
-  // Recompute full layout only when structural inputs or layout mode change
+  // Only recompute layout when structural graph or layout mode changes
   useEffect(() => {
     computeAndApplyLayout();
-  }, [
-    layoutMode,
-    visibleItems,
-    visibleEdges,
-    visibleClusters,
-    nodeClusterMap,
-  ]);
+  }, [layoutMode, visibleItems, visibleEdges, visibleClusters, nodeClusterMap]);
 
-  // Re-style nodes & edges smoothly on hover / focus / search / theme / halo toggle WITHOUT resetting dragged positions
+  // Patch visual highlight/theme/halo flags in-place without recreating positions or dragging state
   useEffect(() => {
-    if (bodiesRef.current.length === 0) return;
-    setNodes(buildFlowNodes(bodiesRef.current));
+    const activeNeighbors = highlightAnchorId
+      ? neighborMap.get(highlightAnchorId) ?? null
+      : null;
+
+    setNodes((prev) => {
+      const hasHalosNow = prev.some((n) => n.type === "clusterHalo");
+      const wantHalos = showClusterHalos && layoutMode === "cluster";
+
+      // If halo toggle changed, rebuild halo list once while preserving card positions
+      if (hasHalosNow !== wantHalos && bodiesRef.current.length > 0) {
+        return buildInitialFlowNodes(bodiesRef.current);
+      }
+
+      return prev.map((n) => {
+        if (n.type !== "itemNode") return n;
+        const d = n.data as ItemNodeData;
+        const matchesSearch =
+          !searchLower ||
+          d.item.title.toLowerCase().includes(searchLower) ||
+          d.item.tags.some((t) => t.toLowerCase().includes(searchLower));
+        const isHighlighted = activeNeighbors
+          ? activeNeighbors.has(n.id)
+          : matchesSearch;
+        const isAnchor = highlightAnchorId === n.id;
+
+        if (
+          d.isHighlighted === isHighlighted &&
+          d.isAnchor === isAnchor &&
+          d.isLight === isLight
+        ) {
+          return n;
+        }
+
+        return {
+          ...n,
+          zIndex: isAnchor ? 20 : isHighlighted ? 10 : 1,
+          data: {
+            ...d,
+            isHighlighted,
+            isAnchor,
+            isLight,
+          },
+        };
+      });
+    });
+
     setEdges(buildFlowEdges());
   }, [
     highlightAnchorId,
     searchLower,
     isLight,
     showClusterHalos,
-    buildFlowNodes,
+    layoutMode,
+    neighborMap,
+    buildInitialFlowNodes,
     buildFlowEdges,
     setNodes,
     setEdges,
   ]);
 
-  // Live elastic physics loop while dragging or settling after drop
+  // Lightweight position-only patch during live physics — NEVER touches the dragged node or data objects!
+  const patchPositionsOnly = useCallback(
+    (updateHalos: boolean) => {
+      const posById = new Map(bodiesRef.current.map((b) => [b.id, b]));
+      const haloBounds =
+        updateHalos && showClusterHalos && layoutMode === "cluster"
+          ? computeHaloBounds(bodiesRef.current, visibleClusters)
+          : null;
+
+      setNodes((prev) => {
+        let anyChanged = false;
+        const next = prev.map((n) => {
+          if (n.id === draggingIdRef.current) {
+            return n; // React Flow owns the actively dragged node's position
+          }
+
+          if (n.type === "clusterHalo" && haloBounds) {
+            const b = haloBounds.get(n.id);
+            if (!b) return n;
+            if (
+              Math.abs(n.position.x - b.x) < 0.5 &&
+              Math.abs(n.position.y - b.y) < 0.5 &&
+              Math.abs(Number(n.style?.width ?? 0) - b.width) < 0.5 &&
+              Math.abs(Number(n.style?.height ?? 0) - b.height) < 0.5
+            ) {
+              return n;
+            }
+            anyChanged = true;
+            return {
+              ...n,
+              position: { x: b.x, y: b.y },
+              style: {
+                ...n.style,
+                width: b.width,
+                height: b.height,
+              },
+            };
+          }
+
+          const body = posById.get(n.id);
+          if (!body) return n;
+          if (
+            Math.abs(n.position.x - body.x) < 0.25 &&
+            Math.abs(n.position.y - body.y) < 0.25
+          ) {
+            return n;
+          }
+          anyChanged = true;
+          return {
+            ...n,
+            position: { x: body.x, y: body.y },
+          };
+        });
+        return anyChanged ? next : prev;
+      });
+    },
+    [showClusterHalos, layoutMode, visibleClusters, setNodes],
+  );
+
   const kickPhysicsLoop = useCallback(
-    (maxFrames = 70) => {
+    (maxFrames = 65) => {
       if (!physicsEnabled || layoutMode !== "cluster") return;
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
 
@@ -444,23 +596,30 @@ function GraphCanvasInner({
           centroidsRef.current,
           {
             pinnedId: draggingIdRef.current,
-            alpha: draggingIdRef.current ? 0.34 : 0.24 * (1 - frame / (maxFrames + 10)),
+            alpha: draggingIdRef.current
+              ? 0.22
+              : 0.2 * (1 - frame / (maxFrames + 10)),
           },
         );
 
-        setNodes(buildFlowNodes(bodiesRef.current));
+        // Update halos every 3rd frame to keep 60fps silky smooth
+        patchPositionsOnly(frame % 3 === 0);
         frame++;
 
-        if (draggingIdRef.current !== null || (frame < maxFrames && energy > 0.6)) {
+        if (
+          draggingIdRef.current !== null ||
+          (frame < maxFrames && energy > 1.2)
+        ) {
           rafRef.current = requestAnimationFrame(tick);
         } else {
+          patchPositionsOnly(true);
           rafRef.current = null;
         }
       };
 
       rafRef.current = requestAnimationFrame(tick);
     },
-    [physicsEnabled, layoutMode, visibleEdges, buildFlowNodes, setNodes],
+    [physicsEnabled, layoutMode, visibleEdges, patchPositionsOnly],
   );
 
   useEffect(() => {
@@ -470,13 +629,15 @@ function GraphCanvasInner({
   }, []);
 
   const handleNodeDragStart = (_evt: unknown, node: Node) => {
-    if (node.id.startsWith("bg-")) return;
+    if (node.type !== "itemNode") return;
     draggingIdRef.current = node.id;
-    kickPhysicsLoop(90);
+    setDraggingId(node.id);
+    setHoveredId(null);
+    kickPhysicsLoop(80);
   };
 
   const handleNodeDrag = (_evt: unknown, node: Node) => {
-    if (node.id.startsWith("bg-")) return;
+    if (node.type !== "itemNode") return;
     const body = bodiesRef.current.find((b) => b.id === node.id);
     if (body) {
       body.x = node.position.x;
@@ -484,23 +645,23 @@ function GraphCanvasInner({
       body.vx = 0;
       body.vy = 0;
     }
-    if (!physicsEnabled && showClusterHalos && layoutMode === "cluster") {
-      setNodes(buildFlowNodes(bodiesRef.current));
-    }
   };
 
   const handleNodeDragStop = (_evt: unknown, node: Node) => {
-    if (node.id.startsWith("bg-")) return;
+    if (node.type !== "itemNode") return;
     const body = bodiesRef.current.find((b) => b.id === node.id);
     if (body) {
       body.x = node.position.x;
       body.y = node.position.y;
+      body.vx = 0;
+      body.vy = 0;
     }
     draggingIdRef.current = null;
+    setDraggingId(null);
     if (physicsEnabled && layoutMode === "cluster") {
-      kickPhysicsLoop(45);
+      kickPhysicsLoop(40);
     } else {
-      setNodes(buildFlowNodes(bodiesRef.current));
+      patchPositionsOnly(true);
     }
   };
 
@@ -514,7 +675,8 @@ function GraphCanvasInner({
   };
 
   const focusedItem = useMemo(
-    () => (focusedId ? visibleItems.find((i) => i.id === focusedId) ?? null : null),
+    () =>
+      focusedId ? visibleItems.find((i) => i.id === focusedId) ?? null : null,
     [focusedId, visibleItems],
   );
 
@@ -547,7 +709,6 @@ function GraphCanvasInner({
 
   return (
     <div className="graph-stage">
-      {/* Row 1: Controls, Layout, Physics, Search */}
       <div className="graph-toolbar">
         <div className="graph-toolbar-left">
           <div className="segmented-control compact">
@@ -644,7 +805,6 @@ function GraphCanvasInner({
         </div>
       </div>
 
-      {/* Row 2: Auto-detected Cluster Pills */}
       <div className="cluster-pill-bar">
         <span className="cluster-bar-title">
           <Compass size={13} /> 클러스터 ({clusters.length})
@@ -690,44 +850,44 @@ function GraphCanvasInner({
         })}
       </div>
 
-      {/* Main Interactive Canvas */}
       <div className="graph-canvas">
         <ReactFlow
           nodes={nodes}
           edges={edges}
+          nodeTypes={NODE_TYPES}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onNodeDragStart={handleNodeDragStart}
           onNodeDrag={handleNodeDrag}
           onNodeDragStop={handleNodeDragStop}
           onNodeMouseEnter={(_evt, node) => {
-            if (!node.id.startsWith("bg-")) setHoveredId(node.id);
+            if (draggingIdRef.current) return;
+            if (node.type === "itemNode") setHoveredId(node.id);
           }}
-          onNodeMouseLeave={() => setHoveredId(null)}
+          onNodeMouseLeave={() => {
+            if (draggingIdRef.current) return;
+            setHoveredId(null);
+          }}
           onNodeClick={(_evt, node) => {
-            if (node.id.startsWith("bg-")) return;
+            if (node.type !== "itemNode") return;
             setFocusedId((prev) => (prev === node.id ? null : node.id));
           }}
           onNodeDoubleClick={(_evt, node) => {
-            const item = (node.data as { item?: ItemSummary }).item;
+            if (node.type !== "itemNode") return;
+            const item = (node.data as ItemNodeData).item;
             if (item) onSelectItem(item);
           }}
           onPaneClick={() => setFocusedId(null)}
           nodesDraggable
           fitView
         >
-          <Background
-            color={isLight ? "#d4d4d8" : "#27272a"}
-            gap={24}
-          />
+          <Background color={isLight ? "#d4d4d8" : "#27272a"} gap={24} />
           <Controls />
           <MiniMap
             nodeColor={(n) => {
-              if (n.id.startsWith("bg-")) return "transparent";
-              const item = (n.data as { item?: ItemSummary }).item;
-              return item
-                ? nodeClusterMap.get(item.id)?.color ?? KIND_HEX[item.kind]
-                : "#71717a";
+              if (n.type !== "itemNode") return "transparent";
+              const d = n.data as ItemNodeData;
+              return d?.clusterColor ?? "#71717a";
             }}
             maskColor={
               isLight ? "rgba(250, 250, 249, 0.78)" : "rgba(9, 9, 11, 0.8)"
@@ -738,7 +898,6 @@ function GraphCanvasInner({
           />
         </ReactFlow>
 
-        {/* Bottom-left Floating Hint OR Focused Node Inspector Card */}
         {focusedItem ? (
           <div className="graph-inspector-card">
             <div className="graph-inspector-head">

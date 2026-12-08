@@ -1,4 +1,4 @@
-const CACHE_NAME = "weft-shell-v1";
+const CACHE_NAME = "weft-shell-v2";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",

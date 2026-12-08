@@ -1874,6 +1874,35 @@ select:focus {
   text-align: left;
 }
 
+.graph-node-shell {
+  width: 256px;
+  border-radius: 11px;
+  border-width: 1px;
+  overflow: hidden;
+  cursor: grab;
+  transition: opacity 0.14s ease, box-shadow 0.14s ease;
+}
+
+.graph-node-shell:active {
+  cursor: grabbing;
+}
+
+.graph-node-shell.anchor {
+  border-width: 2px;
+}
+
+.graph-node-shell.dimmed {
+  opacity: 0.16;
+}
+
+.graph-handle {
+  width: 6px !important;
+  height: 6px !important;
+  opacity: 0 !important;
+  border: none !important;
+  pointer-events: none;
+}
+
 .graph-node-kind {
   display: inline-flex;
   align-items: center;
