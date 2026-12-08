@@ -55,6 +55,7 @@ function formatBytes(bytes: number): string {
 
 interface QuickCaptureModalProps {
   initialUrl?: string;
+  initialWhy?: string;
   initialMode?: CaptureMode;
   onClose: () => void;
   onSaved: (message: string) => void;
@@ -63,6 +64,7 @@ interface QuickCaptureModalProps {
 
 export function QuickCaptureModal({
   initialUrl = "",
+  initialWhy = "",
   initialMode = "url",
   onClose,
   onSaved,
@@ -71,7 +73,7 @@ export function QuickCaptureModal({
   const [mode, setMode] = useState<CaptureMode>(initialMode);
   const [url, setUrl] = useState(initialUrl);
   const [title, setTitle] = useState("");
-  const [why, setWhy] = useState("");
+  const [why, setWhy] = useState(initialWhy);
   const [tagsText, setTagsText] = useState("");
   const [bibtex, setBibtex] = useState("");
   const [pdfFile, setPdfFile] = useState<File | null>(null);

@@ -15,6 +15,7 @@ const MIME_TYPES: Record<string, string> = {
   ".js": "application/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".ico": "image/x-icon",
@@ -129,9 +130,11 @@ export function createApp(options: CreateAppOptions): Hono {
         const mime =
           MIME_TYPES[extname(candidate)] ?? "application/octet-stream";
         const content = readFileSync(candidate);
-        return new Response(content, {
-          headers: { "Content-Type": mime },
-        });
+        const headers: Record<string, string> = { "Content-Type": mime };
+        if (reqPath === "/sw.js" || reqPath === "/manifest.webmanifest") {
+          headers["Cache-Control"] = "no-cache";
+        }
+        return new Response(content, { headers });
       }
 
       if (existsSync(indexHtmlPath)) {

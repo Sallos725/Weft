@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   ArrowUp,
+  Download,
   ExternalLink,
   Hash,
   Inbox,
@@ -48,6 +49,11 @@ type ActiveView = "archive" | "inbox" | "graph" | "pipeline" | "settings";
 type LayoutMode = "grid" | "list";
 type ThemeMode = "dark" | "light";
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
+
 const ALL_KINDS: ItemKind[] = [
   "github_repo",
   "paper",
@@ -93,6 +99,9 @@ export function App() {
 
   const [captureOpen, setCaptureOpen] = useState(false);
   const [capturePresetUrl, setCapturePresetUrl] = useState("");
+  const [capturePresetWhy, setCapturePresetWhy] = useState("");
+  const [installPrompt, setInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -104,7 +113,54 @@ export function App() {
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem("weft_theme", theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute("content", theme === "light" ? "#fafaf9" : "#09090b");
+    }
   }, [theme]);
+
+  // Listen for PWA installability prompt
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => setInstallPrompt(null);
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, []);
+
+  // Handle PWA share_target (/share?url=...&text=...&title=...) & app shortcuts
+  useEffect(() => {
+    const { pathname, search } = window.location;
+    const params = new URLSearchParams(search);
+
+    if (pathname === "/share") {
+      const rawUrl = params.get("url") ?? "";
+      const rawText = params.get("text") ?? "";
+      const rawTitle = params.get("title") ?? "";
+      const urlInText = rawText.match(/https?:\/\/[^\s]+/i)?.[0] ?? "";
+      const resolvedUrl = rawUrl || urlInText;
+      const leftoverNote = rawText.replace(urlInText, "").trim() || rawTitle;
+
+      setCapturePresetUrl(resolvedUrl);
+      setCapturePresetWhy(leftoverNote);
+      setCaptureOpen(true);
+      window.history.replaceState({}, "", "/");
+    } else if (params.get("action") === "capture") {
+      setCapturePresetUrl("");
+      setCapturePresetWhy("");
+      setCaptureOpen(true);
+      window.history.replaceState({}, "", "/");
+    } else if (params.get("view") === "inbox") {
+      setView("inbox");
+      window.history.replaceState({}, "", "/");
+    }
+  }, []);
 
   const notify = useCallback(
     (
@@ -284,9 +340,20 @@ export function App() {
     setSearchResults(null);
   };
 
-  const openQuickCapture = (presetUrl = "") => {
+  const openQuickCapture = (presetUrl = "", presetWhy = "") => {
     setCapturePresetUrl(presetUrl);
+    setCapturePresetWhy(presetWhy);
     setCaptureOpen(true);
+  };
+
+  const handleInstallPwa = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    if (choice.outcome === "accepted") {
+      notify("success", "Weft 앱을 설치했습니다");
+    }
+    setInstallPrompt(null);
   };
 
   const engineNeedsSetup =
@@ -460,6 +527,16 @@ export function App() {
                 />
                 <span>Rerank: {health.rerankerProvider}</span>
               </div>
+            </button>
+          )}
+
+          {installPrompt && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm install-pwa-btn"
+              onClick={() => void handleInstallPwa()}
+            >
+              <Download size={14} /> 앱으로 설치 (PWA)
             </button>
           )}
 
@@ -875,6 +952,7 @@ export function App() {
       {captureOpen && (
         <QuickCaptureModal
           initialUrl={capturePresetUrl}
+          initialWhy={capturePresetWhy}
           onClose={() => setCaptureOpen(false)}
           onSaved={(savedTitle) => {
             notify("success", "아카이브 Inbox에 저장했습니다", savedTitle);

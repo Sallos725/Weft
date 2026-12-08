@@ -457,6 +457,11 @@ code {
   gap: 6px;
 }
 
+.install-pwa-btn {
+  width: 100%;
+  justify-content: center;
+}
+
 .theme-toggle-btn {
   border: 1px solid var(--border-subtle);
   padding: 6px 9px;
