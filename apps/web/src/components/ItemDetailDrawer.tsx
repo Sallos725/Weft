@@ -372,7 +372,7 @@ export function ItemDetailDrawer({
                     id="edit-tags"
                     value={tagsText}
                     onChange={(e) => setTagsText(e.target.value)}
-                    placeholder="live2d, anime, pipeline"
+                    placeholder="ai, paper, pipeline"
                   />
                 </div>
               </div>
@@ -395,7 +395,7 @@ export function ItemDetailDrawer({
                       className="mono-input"
                       value={inputsText}
                       onChange={(e) => setInputsText(e.target.value)}
-                      placeholder="single-anime-image"
+                      placeholder="input-format (예: markdown, pdf, image)"
                     />
                   </div>
                   <div className="field">
@@ -405,7 +405,7 @@ export function ItemDetailDrawer({
                       className="mono-input"
                       value={outputsText}
                       onChange={(e) => setOutputsText(e.target.value)}
-                      placeholder="layered-psd"
+                      placeholder="output-format (예: json, embeddings, psd)"
                     />
                   </div>
                 </div>
@@ -529,7 +529,7 @@ export function ItemDetailDrawer({
                     <input
                       value={relReason}
                       onChange={(e) => setRelReason(e.target.value)}
-                      placeholder="연결 이유 (예: 출력 PSD를 psd2live 입력으로 전달)"
+                      placeholder="연결 이유 (예: 출력 포맷을 다음 도구 입력으로 전달)"
                     />
                     <button
                       type="button"

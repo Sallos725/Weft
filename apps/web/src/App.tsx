@@ -69,7 +69,7 @@ export function App() {
   const [view, setView] = useState<ActiveView>("archive");
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("grid");
   const [theme, setTheme] = useState<ThemeMode>(() => {
-    const saved = localStorage.getItem("repo_subscriber_theme");
+    const saved = localStorage.getItem("weft_theme");
     return saved === "light" ? "light" : "dark";
   });
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -102,7 +102,7 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
-    localStorage.setItem("repo_subscriber_theme", theme);
+    localStorage.setItem("weft_theme", theme);
   }, [theme]);
 
   const notify = useCallback(
@@ -307,7 +307,7 @@ export function App() {
             <Sparkles size={15} />
           </div>
           <div className="brand-copy">
-            <span className="brand-title">Repo Subscriber</span>
+            <span className="brand-title">Weft</span>
             <span className="brand-sub">Personal AI Archive</span>
           </div>
           <button
@@ -509,7 +509,7 @@ export function App() {
                     setSearchQuery(e.target.value);
                     if (!e.target.value.trim()) setSearchResults(null);
                   }}
-                  placeholder="한/영 하이브리드 검색 · 예: 단일 일러스트에서 Live2D 모델 자동화"
+                  placeholder="한/영 하이브리드 검색 · 제목, 태그, 저장 이유, I/O 포맷으로 탐색"
                 />
                 {searchQuery ? (
                   <button
@@ -669,23 +669,13 @@ export function App() {
                     >
                       <Plus size={15} /> 새 아이템 캡처
                     </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() =>
-                        openQuickCapture("shitagaki-lab/see-through")
-                      }
-                    >
-                      예시로 see-through 넣어보기
-                    </button>
                     {engineNeedsSetup && (
                       <button
                         type="button"
-                        className="btn btn-ghost"
+                        className="btn btn-secondary"
                         onClick={() => navigateTo("settings")}
                       >
-                        <SlidersHorizontal size={14} /> 임베딩 · Jina 리랭커
-                        설정하기
+                        <SlidersHorizontal size={14} /> 임베딩 · 리랭커 설정하기
                       </button>
                     )}
                   </div>

@@ -144,26 +144,9 @@ export function QuickCaptureModal({
                 id="capture-url"
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://github.com/shitagaki-lab/see-through, arxiv.org/abs/..., 블로그/유튜브 URL"
+                placeholder="GitHub URL / owner/repo, arXiv, YouTube, 블로그 링크"
                 required
               />
-              <div className="example-row">
-                <span className="muted-xs">빠른 예시:</span>
-                <button
-                  type="button"
-                  className="ghost-link-btn"
-                  onClick={() => setUrl("shitagaki-lab/see-through")}
-                >
-                  shitagaki-lab/see-through
-                </button>
-                <button
-                  type="button"
-                  className="ghost-link-btn"
-                  onClick={() => setUrl("tsunehimatoi/psd2live")}
-                >
-                  tsunehimatoi/psd2live
-                </button>
-              </div>
             </div>
           ) : (
             <div className="field">
@@ -173,7 +156,7 @@ export function QuickCaptureModal({
                 id="capture-title"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="예: 단일 일러스트 → Live2D 자동화 파이프라인 구상"
+                placeholder="메모 제목"
               />
             </div>
           )}
@@ -189,7 +172,7 @@ export function QuickCaptureModal({
               onChange={(e) => setWhy(e.target.value)}
               placeholder={
                 mode === "url"
-                  ? "예: psd2live 앞단에 붙이면 일러스트 한 장으로 Live2D까지 자동화 가능할 듯"
+                  ? "저장해두려는 이유, 눈에 띈 포인트, 나중에 어디에 써먹을지 기록하세요."
                   : "아이디어, 트러블슈팅, 프롬프트 메모를 적어두면 검색과 관계 그래프에 자동 연결됩니다."
               }
             />
@@ -201,7 +184,7 @@ export function QuickCaptureModal({
               id="capture-tags"
               value={tagsText}
               onChange={(e) => setTagsText(e.target.value)}
-              placeholder="live2d, anime, pipeline"
+              placeholder="ai, graph, workflow"
             />
           </div>
 

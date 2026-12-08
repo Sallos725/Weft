@@ -95,7 +95,7 @@ export function PipelineView({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="예: 단일 일러스트에서 Live2D 모델 자동화, 또는 shitagaki-lab/see-through"
+            placeholder="목표 워크플로우나 출발 아이템(owner/repo 또는 제목)을 입력하세요"
           />
           <button
             type="submit"
@@ -106,30 +106,6 @@ export function PipelineView({
             파이프라인 탐색
           </button>
         </form>
-
-        <div className="example-row">
-          <span className="muted-xs">예시 질의:</span>
-          <button
-            type="button"
-            className="ghost-link-btn"
-            onClick={() => {
-              setQuery("단일 애니 일러스트에서 Live2D 모델 자동 생성");
-              void runSearch("단일 애니 일러스트에서 Live2D 모델 자동 생성");
-            }}
-          >
-            단일 일러스트 → Live2D 자동화
-          </button>
-          <button
-            type="button"
-            className="ghost-link-btn"
-            onClick={() => {
-              setQuery("shitagaki-lab/see-through");
-              void runSearch("shitagaki-lab/see-through");
-            }}
-          >
-            shitagaki-lab/see-through 이후 단계
-          </button>
-        </div>
       </div>
 
       {result && (
