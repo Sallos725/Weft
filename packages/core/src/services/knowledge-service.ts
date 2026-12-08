@@ -4,6 +4,8 @@ import type { Pool } from "pg";
 import type { Database } from "../db/client.js";
 import { itemRelations, items, itemTags, tags } from "../db/schema.js";
 import { classifyUrl, type UrlIngestorRouter } from "../ingestors/router.js";
+import { generateBibtex, parseBibtex } from "../papers/bibtex.js";
+import { extractPdfInfo } from "../papers/pdf.js";
 import type { EmbeddingProvider } from "../providers/embedding.js";
 import type { RerankerProvider } from "../providers/rerank.js";
 import {
@@ -1412,5 +1414,201 @@ export class KnowledgeService {
       provider: activeProvider.name,
       durationMs: Date.now() - started,
     };
+  }
+
+  async getItemBibtex(idOrKey: string): Promise<string> {
+    const detail = await this.getItemDetail(idOrKey);
+    if (!detail) {
+      throw new Error(`Item not found: "${idOrKey}"`);
+    }
+    return generateBibtex(detail);
+  }
+
+  async importBibtex(
+    rawBibtex: string,
+    options: { whyInteresting?: string; tags?: string[] } = {},
+  ): Promise<{
+    parsed: number;
+    imported: ItemDetail[];
+    errors: Array<{ key: string; error: string }>;
+  }> {
+    const entries = parseBibtex(rawBibtex);
+    if (entries.length === 0) {
+      throw new Error("유효한 BibTeX 엔트리(@article, @inproceedings 등)를 찾지 못했습니다.");
+    }
+
+    const imported: ItemDetail[] = [];
+    const errors: Array<{ key: string; error: string }> = [];
+
+    for (const entry of entries) {
+      try {
+        const canonicalKey = entry.doi
+          ? `doi:${entry.doi.toLowerCase()}`
+          : entry.arxivId
+            ? `arxiv:${entry.arxivId.toLowerCase()}`
+            : `bibtex:${entry.citationKey.toLowerCase()}`;
+
+        const extraTags = Array.from(
+          new Set(["paper", ...(options.tags ?? [])]),
+        );
+
+        const contentParts = [
+          `Title: ${entry.title}`,
+          entry.authors.length > 0 ? `Authors: ${entry.authors.join(", ")}` : "",
+          entry.venue ? `Venue: ${entry.venue}` : "",
+          entry.year ? `Year: ${entry.year}` : "",
+          entry.doi ? `DOI: ${entry.doi}` : "",
+          entry.abstract ? `\nAbstract:\n${entry.abstract}` : "",
+        ].filter(Boolean);
+
+        const { item } = await this.saveItem(
+          {
+            canonicalKey,
+            url: entry.url,
+            kind: "paper",
+            title: entry.title,
+            status: "inbox",
+            summary: entry.abstract?.slice(0, 400) ?? "",
+            keyFeatures: [],
+            techStack: [],
+            inputs: [],
+            outputs: [],
+            whyInteresting: options.whyInteresting ?? "",
+            integrationIdeas: "",
+            notes: "",
+            contentSnapshot: contentParts.join("\n"),
+            tags: extraTags,
+            relations: [],
+            refreshSource: false,
+          },
+          "user",
+        );
+
+        // Merge parsed BibTeX metadata directly into item metadata
+        const mergedMeta: ItemMetadata = {
+          ...item.metadata,
+          authors: entry.authors.length > 0 ? entry.authors : item.metadata.authors,
+          year: entry.year ?? item.metadata.year,
+          venue: entry.venue ?? item.metadata.venue,
+          doi: entry.doi ?? item.metadata.doi,
+          arxivId: entry.arxivId ?? item.metadata.arxivId,
+          bibtex: entry.raw,
+          extractedVia: "bibtex-import",
+        };
+
+        await this.db
+          .update(items)
+          .set({ metadata: mergedMeta, updatedAt: new Date() })
+          .where(eq(items.id, item.id));
+
+        const reloaded = await this.getItemDetail(item.id);
+        if (reloaded) imported.push(reloaded);
+      } catch (err) {
+        errors.push({
+          key: entry.citationKey,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    return {
+      parsed: entries.length,
+      imported,
+      errors,
+    };
+  }
+
+  async saveUploadedPdf(params: {
+    fileId: string;
+    fileName: string;
+    fileSize: number;
+    buffer: Uint8Array;
+    title?: string;
+    whyInteresting?: string;
+    tags?: string[];
+  }): Promise<ItemDetail> {
+    const extracted = await extractPdfInfo(params.buffer, params.fileName);
+
+    // Optional academic metadata enrichment if DOI or arXiv ID was spotted inside the PDF
+    let enrichedMeta: ItemMetadata = {};
+    let enrichedTitle = params.title?.trim() || extracted.title;
+    let enrichedUrl: string | undefined;
+    let canonicalKey = `pdf:${params.fileId}`;
+    let enrichedTags: string[] = [];
+
+    const academicProbe = extracted.detectedArxivId
+      ? `arxiv:${extracted.detectedArxivId}`
+      : extracted.detectedDoi
+        ? extracted.detectedDoi
+        : null;
+
+    if (academicProbe) {
+      try {
+        const snap = await this.ingestor.ingest(academicProbe);
+        enrichedMeta = snap.metadata;
+        if (!params.title?.trim() && snap.title) enrichedTitle = snap.title;
+        enrichedUrl = snap.url;
+        canonicalKey = snap.canonicalKey;
+        enrichedTags = snap.suggestedTags;
+      } catch {
+        // Offline or lookup miss — keep PDF extracted metadata
+      }
+    }
+
+    const mergedTags = Array.from(
+      new Set(["paper", "pdf", ...enrichedTags, ...(params.tags ?? [])]),
+    );
+
+    const { item } = await this.saveItem(
+      {
+        canonicalKey,
+        url: enrichedUrl,
+        kind: "paper",
+        title: enrichedTitle,
+        status: "inbox",
+        summary: "",
+        keyFeatures: [],
+        techStack: [],
+        inputs: [],
+        outputs: [],
+        whyInteresting: params.whyInteresting ?? "",
+        integrationIdeas: "",
+        notes: "",
+        contentSnapshot: extracted.text,
+        tags: mergedTags,
+        relations: [],
+        refreshSource: false,
+      },
+      "user",
+    );
+
+    const nextMeta: ItemMetadata = {
+      ...item.metadata,
+      ...enrichedMeta,
+      authors:
+        enrichedMeta.authors ??
+        (extracted.author ? [extracted.author] : item.metadata.authors),
+      doi: enrichedMeta.doi ?? extracted.detectedDoi ?? item.metadata.doi,
+      arxivId:
+        enrichedMeta.arxivId ?? extracted.detectedArxivId ?? item.metadata.arxivId,
+      fileId: params.fileId,
+      fileName: params.fileName,
+      fileSize: params.fileSize,
+      pageCount: extracted.totalPages,
+      extractedVia: academicProbe
+        ? `pdf+${enrichedMeta.extractedVia ?? "lookup"}`
+        : "pdf-upload",
+    };
+
+    await this.db
+      .update(items)
+      .set({ metadata: nextMeta, updatedAt: new Date() })
+      .where(eq(items.id, item.id));
+
+    const reloaded = await this.getItemDetail(item.id);
+    if (!reloaded) {
+      throw new Error("Failed to reload uploaded PDF item");
+    }
+    return reloaded;
   }
 }

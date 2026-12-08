@@ -5,6 +5,7 @@ import type { IngestedSnapshot, ItemKind } from "../types.js";
 
 const OWNER_REPO_SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const ARXIV_ID_REGEX = /(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+\/\d{7})/i;
+const RAW_DOI_REGEX = /^(?:doi:\s*)?(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)$/i;
 
 const TRACKING_PARAMS = new Set([
   "utm_source",
@@ -23,6 +24,24 @@ function truncateText(text: string, maxChars: number): string {
   const cleaned = text.replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   if (cleaned.length <= maxChars) return cleaned;
   return `${cleaned.slice(0, maxChars)}\n...[truncated]`;
+}
+
+function stripHtmlTags(raw: string): string {
+  return raw.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function reconstructOpenAlexAbstract(
+  inverted: Record<string, number[]> | null | undefined,
+): string {
+  if (!inverted) return "";
+  const pairs: Array<[number, string]> = [];
+  for (const [word, positions] of Object.entries(inverted)) {
+    for (const pos of positions) {
+      pairs.push([pos, word]);
+    }
+  }
+  pairs.sort((a, b) => a[0] - b[0]);
+  return pairs.map((p) => p[1]).join(" ");
 }
 
 export function normalizeWebUrl(raw: string): string {
@@ -44,15 +63,80 @@ export function normalizeWebUrl(raw: string): string {
     : normalized;
 }
 
+export function extractDoi(input: string): string | null {
+  const trimmed = input.trim();
+  const rawMatch = trimmed.match(RAW_DOI_REGEX);
+  if (rawMatch) return rawMatch[1].replace(/[.,;)]+$/, "");
+
+  try {
+    const parsed = new URL(
+      trimmed.startsWith("http") ? trimmed : `https://${trimmed}`,
+    );
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    if (host === "doi.org" || host === "dx.doi.org") {
+      const path = decodeURIComponent(parsed.pathname).replace(/^\/+/, "");
+      const m = path.match(/^(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)/i);
+      return m ? m[1].replace(/[.,;)]+$/, "") : null;
+    }
+    if (host === "dl.acm.org" && parsed.pathname.startsWith("/doi/")) {
+      const m = parsed.pathname.match(/(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)/i);
+      return m ? m[1] : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function extractArxivId(input: string): string | null {
+  const trimmed = input.trim();
+  const bareMatch = trimmed.match(/^arxiv:\s*(\d{4}\.\d{4,5}(?:v\d+)?)$/i);
+  if (bareMatch) return bareMatch[1];
+
+  try {
+    const parsed = new URL(
+      trimmed.startsWith("http") ? trimmed : `https://${trimmed}`,
+    );
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    if (host === "arxiv.org") {
+      const path = parsed.pathname
+        .replace(/^\/(abs|pdf|html)\//, "")
+        .replace(/\.pdf$/i, "");
+      const match = path.match(ARXIV_ID_REGEX);
+      return match ? match[1] : null;
+    }
+    if (host === "huggingface.co" && parsed.pathname.startsWith("/papers/")) {
+      const seg = parsed.pathname.replace(/^\/papers\//, "").split("/")[0];
+      const match = seg.match(ARXIV_ID_REGEX);
+      return match ? match[1] : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function extractOpenReviewId(input: string): string | null {
   try {
     const parsed = new URL(
       input.startsWith("http") ? input : `https://${input}`,
     );
-    const host = parsed.hostname.toLowerCase();
-    if (host !== "arxiv.org" && host !== "www.arxiv.org") return null;
-    const path = parsed.pathname.replace(/^\/(abs|pdf|html)\//, "").replace(/\.pdf$/i, "");
-    const match = path.match(ARXIV_ID_REGEX);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    if (host !== "openreview.net") return null;
+    return parsed.searchParams.get("id");
+  } catch {
+    return null;
+  }
+}
+
+export function extractSemanticScholarId(input: string): string | null {
+  try {
+    const parsed = new URL(
+      input.startsWith("http") ? input : `https://${input}`,
+    );
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    if (host !== "semanticscholar.org") return null;
+    const match = parsed.pathname.match(/\/paper\/(?:[^/]+\/)?([0-9a-f]{40})/i);
     return match ? match[1] : null;
   } catch {
     return null;
@@ -88,12 +172,36 @@ export interface ClassifiedUrl {
   canonicalKey: string;
   canonicalUrl: string;
   arxivId?: string;
+  doi?: string;
+  openReviewId?: string;
+  semanticScholarId?: string;
   youtubeId?: string;
   githubFullName?: string;
 }
 
 export function classifyUrl(input: string): ClassifiedUrl {
   const trimmed = input.trim();
+
+  // Check DOI before owner/repo slug because DOIs contain slashes (10.xxxx/yyyy)
+  const doi = extractDoi(trimmed);
+  if (doi) {
+    return {
+      kind: "paper",
+      canonicalKey: `doi:${doi.toLowerCase()}`,
+      canonicalUrl: `https://doi.org/${doi}`,
+      doi,
+    };
+  }
+
+  const arxivDirect = extractArxivId(trimmed);
+  if (arxivDirect) {
+    return {
+      kind: "paper",
+      canonicalKey: `arxiv:${arxivDirect.toLowerCase()}`,
+      canonicalUrl: `https://arxiv.org/abs/${arxivDirect}`,
+      arxivId: arxivDirect,
+    };
+  }
 
   if (OWNER_REPO_SLUG.test(trimmed)) {
     const gh = parseGitHubUrl(trimmed);
@@ -122,13 +230,23 @@ export function classifyUrl(input: string): ClassifiedUrl {
     }
   }
 
-  const arxivId = extractArxivId(normalized);
-  if (arxivId) {
+  const openReviewId = extractOpenReviewId(normalized);
+  if (openReviewId) {
     return {
       kind: "paper",
-      canonicalKey: `arxiv:${arxivId.toLowerCase()}`,
-      canonicalUrl: `https://arxiv.org/abs/${arxivId}`,
-      arxivId,
+      canonicalKey: `openreview:${openReviewId}`,
+      canonicalUrl: `https://openreview.net/forum?id=${encodeURIComponent(openReviewId)}`,
+      openReviewId,
+    };
+  }
+
+  const semanticScholarId = extractSemanticScholarId(normalized);
+  if (semanticScholarId) {
+    return {
+      kind: "paper",
+      canonicalKey: `s2:${semanticScholarId.toLowerCase()}`,
+      canonicalUrl: normalized,
+      semanticScholarId,
     };
   }
 
@@ -173,23 +291,33 @@ export class UrlIngestorRouter {
 
   constructor(options: UrlIngestorOptions = {}) {
     this.github = new GitHubFetcher(options.githubToken);
-    this.webReaderFallbackUrl = options.webReaderFallbackUrl?.trim() || undefined;
+    this.webReaderFallbackUrl =
+      options.webReaderFallbackUrl?.trim() || undefined;
     this.webReaderApiKey = options.webReaderApiKey?.trim() || undefined;
   }
 
   async ingest(urlOrSlug: string): Promise<IngestedSnapshot> {
     const classified = classifyUrl(urlOrSlug);
 
-    switch (classified.kind) {
-      case "github_repo":
-        return this.ingestGitHub(classified);
-      case "paper":
-        return this.ingestArxiv(classified);
-      case "video":
-        return this.ingestYouTube(classified);
-      default:
-        return this.ingestWebPage(classified);
+    if (classified.kind === "github_repo") {
+      return this.ingestGitHub(classified);
     }
+    if (classified.arxivId) {
+      return this.ingestArxiv(classified);
+    }
+    if (classified.doi) {
+      return this.ingestDoi(classified);
+    }
+    if (classified.openReviewId) {
+      return this.ingestOpenReview(classified);
+    }
+    if (classified.semanticScholarId) {
+      return this.ingestSemanticScholar(classified);
+    }
+    if (classified.kind === "video") {
+      return this.ingestYouTube(classified);
+    }
+    return this.ingestWebPage(classified);
   }
 
   private async ingestGitHub(
@@ -243,6 +371,7 @@ export class UrlIngestorRouter {
     const titleMatch = entry.match(/<title>([\s\S]*?)<\/title>/);
     const summaryMatch = entry.match(/<summary>([\s\S]*?)<\/summary>/);
     const publishedMatch = entry.match(/<published>([\s\S]*?)<\/published>/);
+    const doiMatch = entry.match(/<arxiv:doi[^>]*>([\s\S]*?)<\/arxiv:doi>/);
     const authors = Array.from(
       entry.matchAll(/<author>\s*<name>([\s\S]*?)<\/name>/g),
     ).map((m) => decodeXmlEntities(m[1]));
@@ -255,6 +384,10 @@ export class UrlIngestorRouter {
       : `arXiv:${arxivId}`;
     const abstract = summaryMatch ? decodeXmlEntities(summaryMatch[1]) : "";
     const publishedAt = publishedMatch ? publishedMatch[1].trim() : undefined;
+    const year = publishedAt
+      ? Number.parseInt(publishedAt.slice(0, 4), 10) || undefined
+      : undefined;
+    const doi = doiMatch ? decodeXmlEntities(doiMatch[1]) : undefined;
     const pdfUrl = `https://arxiv.org/pdf/${arxivId}.pdf`;
 
     return {
@@ -268,6 +401,7 @@ export class UrlIngestorRouter {
           `Title: ${title}`,
           authors.length > 0 ? `Authors: ${authors.join(", ")}` : "",
           publishedAt ? `Published: ${publishedAt}` : "",
+          doi ? `DOI: ${doi}` : "",
           abstract ? `\nAbstract:\n${abstract}` : "",
         ]
           .filter(Boolean)
@@ -277,11 +411,294 @@ export class UrlIngestorRouter {
       suggestedTags: ["paper", ...categories.slice(0, 5)],
       metadata: {
         arxivId,
+        doi,
         authors,
         pdfUrl,
         publishedAt,
+        year,
         siteName: "arXiv",
         extractedVia: "arxiv-api",
+      },
+    };
+  }
+
+  private async ingestDoi(classified: ClassifiedUrl): Promise<IngestedSnapshot> {
+    const doi = classified.doi!;
+
+    const [crossrefRes, openAlexRes] = await Promise.all([
+      fetch(`https://api.crossref.org/works/${encodeURIComponent(doi)}`, {
+        headers: { "User-Agent": "weft/0.2.0 (mailto:weft@localhost)" },
+        signal: AbortSignal.timeout(12000),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch(
+        `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(doi)}`,
+        {
+          headers: { "User-Agent": "weft/0.2.0" },
+          signal: AbortSignal.timeout(12000),
+        },
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]);
+
+    const cr = (
+      crossrefRes as {
+        message?: {
+          title?: string[];
+          author?: Array<{ given?: string; family?: string; name?: string }>;
+          "container-title"?: string[];
+          abstract?: string;
+          published?: { "date-parts"?: number[][] };
+          "is-referenced-by-count"?: number;
+          URL?: string;
+        };
+      } | null
+    )?.message;
+
+    const oa = openAlexRes as {
+      title?: string;
+      publication_year?: number;
+      cited_by_count?: number;
+      abstract_inverted_index?: Record<string, number[]>;
+      authorships?: Array<{ author?: { display_name?: string } }>;
+      primary_location?: {
+        source?: { display_name?: string };
+        pdf_url?: string | null;
+      };
+      open_access?: { oa_url?: string | null };
+      concepts?: Array<{ display_name?: string }>;
+    } | null;
+
+    if (!cr && !oa) {
+      throw new Error(`DOI를 조회할 수 없습니다: ${doi}`);
+    }
+
+    const title =
+      cr?.title?.[0]?.trim() || oa?.title?.trim() || `DOI:${doi}`;
+
+    const crAuthors =
+      cr?.author
+        ?.map((a) =>
+          a.name ? a.name : [a.given, a.family].filter(Boolean).join(" "),
+        )
+        .filter(Boolean) ?? [];
+    const oaAuthors =
+      oa?.authorships
+        ?.map((a) => a.author?.display_name)
+        .filter((x): x is string => Boolean(x)) ?? [];
+    const authors = crAuthors.length > 0 ? crAuthors : oaAuthors;
+
+    const venue =
+      cr?.["container-title"]?.[0]?.trim() ||
+      oa?.primary_location?.source?.display_name?.trim() ||
+      undefined;
+
+    const year =
+      cr?.published?.["date-parts"]?.[0]?.[0] ?? oa?.publication_year ?? undefined;
+
+    const citationCount =
+      oa?.cited_by_count ?? cr?.["is-referenced-by-count"] ?? undefined;
+
+    const crAbstract = cr?.abstract ? stripHtmlTags(cr.abstract) : "";
+    const oaAbstract = reconstructOpenAlexAbstract(oa?.abstract_inverted_index);
+    const abstract = crAbstract.length >= oaAbstract.length ? crAbstract : oaAbstract;
+
+    const pdfUrl =
+      oa?.primary_location?.pdf_url || oa?.open_access?.oa_url || undefined;
+
+    const concepts =
+      oa?.concepts
+        ?.slice(0, 4)
+        .map((c) => c.display_name?.toLowerCase().replace(/\s+/g, "-"))
+        .filter((x): x is string => Boolean(x)) ?? [];
+
+    return {
+      canonicalKey: classified.canonicalKey,
+      kind: "paper",
+      title,
+      url: cr?.URL || classified.canonicalUrl,
+      description: abstract.slice(0, 400) || (venue ? `${venue}${year ? ` (${year})` : ""}` : ""),
+      contentSnapshot: truncateText(
+        [
+          `Title: ${title}`,
+          authors.length > 0 ? `Authors: ${authors.join(", ")}` : "",
+          venue ? `Venue: ${venue}` : "",
+          year ? `Year: ${year}` : "",
+          `DOI: ${doi}`,
+          citationCount !== undefined ? `Citations: ${citationCount}` : "",
+          abstract ? `\nAbstract:\n${abstract}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        10000,
+      ),
+      suggestedTags: ["paper", ...concepts],
+      metadata: {
+        doi,
+        authors,
+        venue,
+        year,
+        citationCount,
+        pdfUrl,
+        siteName: venue || "DOI",
+        extractedVia: cr && oa ? "crossref+openalex" : cr ? "crossref" : "openalex",
+      },
+    };
+  }
+
+  private async ingestOpenReview(
+    classified: ClassifiedUrl,
+  ): Promise<IngestedSnapshot> {
+    const id = classified.openReviewId!;
+    const endpoints = [
+      `https://api2.openreview.net/notes?id=${encodeURIComponent(id)}`,
+      `https://api.openreview.net/notes?id=${encodeURIComponent(id)}`,
+    ];
+
+    let note: {
+      content?: Record<string, unknown>;
+      cdate?: number;
+    } | null = null;
+
+    for (const url of endpoints) {
+      const data = await fetch(url, {
+        headers: { "User-Agent": "weft/0.2.0" },
+        signal: AbortSignal.timeout(12000),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+      const notes = (data as { notes?: Array<{ content?: Record<string, unknown>; cdate?: number }> } | null)?.notes;
+      if (notes && notes.length > 0) {
+        note = notes[0];
+        break;
+      }
+    }
+
+    if (!note?.content) {
+      return this.ingestWebPage(classified);
+    }
+
+    const unwrap = (val: unknown): unknown =>
+      val && typeof val === "object" && "value" in (val as Record<string, unknown>)
+        ? (val as { value: unknown }).value
+        : val;
+
+    const title = String(unwrap(note.content.title) ?? `OpenReview:${id}`);
+    const abstract = String(unwrap(note.content.abstract) ?? "");
+    const rawAuthors = unwrap(note.content.authors);
+    const authors = Array.isArray(rawAuthors) ? rawAuthors.map(String) : [];
+    const venue = unwrap(note.content.venue)
+      ? String(unwrap(note.content.venue))
+      : undefined;
+    const rawKeywords = unwrap(note.content.keywords);
+    const keywords = Array.isArray(rawKeywords)
+      ? rawKeywords.map((k) => String(k).toLowerCase()).slice(0, 5)
+      : [];
+    const year = note.cdate ? new Date(note.cdate).getFullYear() : undefined;
+    const pdfUrl = `https://openreview.net/pdf?id=${encodeURIComponent(id)}`;
+
+    return {
+      canonicalKey: classified.canonicalKey,
+      kind: "paper",
+      title,
+      url: classified.canonicalUrl,
+      description: abstract.slice(0, 400),
+      contentSnapshot: truncateText(
+        [
+          `Title: ${title}`,
+          authors.length > 0 ? `Authors: ${authors.join(", ")}` : "",
+          venue ? `Venue: ${venue}` : "",
+          abstract ? `\nAbstract:\n${abstract}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        10000,
+      ),
+      suggestedTags: ["paper", "openreview", ...keywords],
+      metadata: {
+        openReviewId: id,
+        authors,
+        venue,
+        year,
+        pdfUrl,
+        siteName: "OpenReview",
+        extractedVia: "openreview-api",
+      },
+    };
+  }
+
+  private async ingestSemanticScholar(
+    classified: ClassifiedUrl,
+  ): Promise<IngestedSnapshot> {
+    const id = classified.semanticScholarId!;
+    const fields =
+      "title,authors,year,venue,abstract,citationCount,externalIds,openAccessPdf,url";
+    const res = await fetch(
+      `https://api.semanticscholar.org/graph/v1/paper/${encodeURIComponent(id)}?fields=${fields}`,
+      {
+        headers: { "User-Agent": "weft/0.2.0" },
+        signal: AbortSignal.timeout(12000),
+      },
+    );
+
+    if (!res.ok) {
+      return this.ingestWebPage(classified);
+    }
+
+    const data = (await res.json()) as {
+      title?: string;
+      authors?: Array<{ name?: string }>;
+      year?: number;
+      venue?: string;
+      abstract?: string | null;
+      citationCount?: number;
+      externalIds?: { DOI?: string; ArXiv?: string };
+      openAccessPdf?: { url?: string } | null;
+      url?: string;
+    };
+
+    const title = data.title || `Paper:${id.slice(0, 8)}`;
+    const authors = (data.authors ?? [])
+      .map((a) => a.name)
+      .filter((x): x is string => Boolean(x));
+    const abstract = data.abstract ?? "";
+
+    return {
+      canonicalKey: data.externalIds?.DOI
+        ? `doi:${data.externalIds.DOI.toLowerCase()}`
+        : data.externalIds?.ArXiv
+          ? `arxiv:${data.externalIds.ArXiv.toLowerCase()}`
+          : classified.canonicalKey,
+      kind: "paper",
+      title,
+      url: data.url || classified.canonicalUrl,
+      description: abstract.slice(0, 400),
+      contentSnapshot: truncateText(
+        [
+          `Title: ${title}`,
+          authors.length > 0 ? `Authors: ${authors.join(", ")}` : "",
+          data.venue ? `Venue: ${data.venue}` : "",
+          data.year ? `Year: ${data.year}` : "",
+          abstract ? `\nAbstract:\n${abstract}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        10000,
+      ),
+      suggestedTags: ["paper"],
+      metadata: {
+        semanticScholarId: id,
+        doi: data.externalIds?.DOI,
+        arxivId: data.externalIds?.ArXiv,
+        authors,
+        venue: data.venue || undefined,
+        year: data.year,
+        citationCount: data.citationCount,
+        pdfUrl: data.openAccessPdf?.url,
+        siteName: "Semantic Scholar",
+        extractedVia: "semantic-scholar-api",
       },
     };
   }
@@ -442,8 +859,6 @@ export class UrlIngestorRouter {
       extractedVia = "fallback-only";
     }
 
-    // Optional Reader fallback (e.g. Jina Reader r.jina.ai or self-hosted proxy)
-    // when direct HTML extraction fails or returns too little content (SPA/tweets).
     if (contentSnapshot.length < 200 && this.webReaderFallbackUrl) {
       const readerText = await this.fetchViaReaderFallback(
         classified.canonicalUrl,

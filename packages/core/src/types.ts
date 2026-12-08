@@ -62,12 +62,23 @@ export const itemMetadataSchema = z
     pushedAt: z.string().nullable().optional(),
     topLevelFiles: z.array(z.string()).optional(),
     manifestSnippets: z.record(z.string()).optional(),
-    // Paper / arXiv specific
+    // Paper / Academic specific
     arxivId: z.string().optional(),
+    doi: z.string().optional(),
+    openReviewId: z.string().optional(),
+    semanticScholarId: z.string().optional(),
     authors: z.array(z.string()).optional(),
     pdfUrl: z.string().optional(),
     publishedAt: z.string().optional(),
+    year: z.number().optional(),
     venue: z.string().optional(),
+    citationCount: z.number().optional(),
+    bibtex: z.string().optional(),
+    // Uploaded local file (PDF) specific
+    fileId: z.string().optional(),
+    fileName: z.string().optional(),
+    fileSize: z.number().optional(),
+    pageCount: z.number().optional(),
     // Web / Article / Video specific
     siteName: z.string().optional(),
     author: z.string().optional(),

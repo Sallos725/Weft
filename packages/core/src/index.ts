@@ -5,6 +5,8 @@ export * from "./db/client.js";
 export * from "./db/migrate.js";
 export * from "./github/fetcher.js";
 export * from "./ingestors/router.js";
+export * from "./papers/bibtex.js";
+export * from "./papers/pdf.js";
 export * from "./providers/embedding.js";
 export * from "./providers/rerank.js";
 export * from "./search/rrf.js";

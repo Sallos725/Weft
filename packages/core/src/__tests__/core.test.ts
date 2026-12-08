@@ -8,9 +8,13 @@ import { parseGitHubUrl } from "../github/fetcher.js";
 import {
   classifyUrl,
   extractArxivId,
+  extractDoi,
+  extractOpenReviewId,
+  extractSemanticScholarId,
   extractYouTubeId,
   normalizeWebUrl,
 } from "../ingestors/router.js";
+import { generateBibtex, parseBibtex } from "../papers/bibtex.js";
 import {
   createEmbeddingProviderFromSettings,
   MockEmbeddingProvider,
@@ -79,6 +83,77 @@ describe("URL classification & normalization", () => {
       kind: "article",
       canonicalKey: "https://note.com/example/n/12345",
     });
+  });
+
+  it("classifies DOI, HuggingFace Papers, OpenReview, and Semantic Scholar as paper items", () => {
+    expect(extractDoi("10.1145/3641519.3657452")).toBe("10.1145/3641519.3657452");
+    expect(classifyUrl("https://doi.org/10.1145/3641519.3657452")).toMatchObject({
+      kind: "paper",
+      canonicalKey: "doi:10.1145/3641519.3657452",
+    });
+
+    expect(classifyUrl("https://huggingface.co/papers/2501.12345")).toMatchObject({
+      kind: "paper",
+      canonicalKey: "arxiv:2501.12345",
+    });
+
+    expect(extractOpenReviewId("https://openreview.net/forum?id=AbCdEf123")).toBe(
+      "AbCdEf123",
+    );
+    expect(
+      extractSemanticScholarId(
+        "https://www.semanticscholar.org/paper/Some-Title/0123456789abcdef0123456789abcdef01234567",
+      ),
+    ).toBe("0123456789abcdef0123456789abcdef01234567");
+  });
+
+  it("parses multi-entry BibTeX and generates valid BibTeX citations", () => {
+    const bib = `
+@inproceedings{vaswani2017attention,
+  title = {{Attention Is All You Need}},
+  author = {Vaswani, Ashish and Shazeer, Noam},
+  booktitle = {Advances in Neural Information Processing Systems},
+  year = {2017},
+  doi = {10.48550/arXiv.1706.03762}
+}
+`;
+    const parsed = parseBibtex(bib);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].title).toBe("Attention Is All You Need");
+    expect(parsed[0].authors).toEqual(["Ashish Vaswani", "Noam Shazeer"]);
+    expect(parsed[0].year).toBe(2017);
+    expect(parsed[0].doi).toBe("10.48550/arXiv.1706.03762");
+
+    const generated = generateBibtex({
+      id: "p1",
+      canonicalKey: "doi:10.48550/arXiv.1706.03762",
+      kind: "paper",
+      title: "Attention Is All You Need",
+      url: "https://arxiv.org/abs/1706.03762",
+      description: "",
+      metadata: {
+        authors: ["Ashish Vaswani", "Noam Shazeer"],
+        year: 2017,
+        venue: "NeurIPS",
+        doi: "10.48550/arXiv.1706.03762",
+      },
+      status: "watching",
+      summary: "",
+      keyFeatures: [],
+      techStack: [],
+      inputs: [],
+      outputs: [],
+      requirements: {},
+      whyInteresting: "",
+      integrationIdeas: "",
+      notes: "",
+      tags: ["paper"],
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    });
+
+    expect(generated).toContain("@inproceedings{");
+    expect(generated).toContain("doi = {10.48550/arXiv.1706.03762}");
   });
 });
 
