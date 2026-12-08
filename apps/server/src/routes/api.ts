@@ -40,6 +40,9 @@ export interface ApiMeta {
   embeddingModel: string;
   rerankerProvider: string;
   rerankerModel: string;
+  llmProvider: string;
+  llmModel: string;
+  autoEnrichOnInbox: boolean;
   readerFallbackEnabled: boolean;
   authEnabled: boolean;
 }
@@ -107,6 +110,19 @@ export function createApiRouter(
     return c.json(result);
   });
 
+  api.post("/settings/test-llm", async (c) => {
+    if (!settings) {
+      return c.json({ error: "Settings manager unavailable" }, 501);
+    }
+    const raw = await c.req.json().catch(() => ({}));
+    const override =
+      raw && Object.keys(raw).length > 0
+        ? runtimeSettingsPatchSchema.parse(raw)
+        : undefined;
+    const result = await settings.testLlm(override);
+    return c.json(result);
+  });
+
   api.post("/settings/reindex", async (c) => {
     const result = await service.reindexAllItems();
     return c.json(result);
@@ -141,7 +157,15 @@ export function createApiRouter(
       );
     }
     const item = await service.quickAddInbox(body);
-    return c.json({ item }, 201);
+    const backgroundEnrichQueued = service.enqueueBackgroundEnrich(item.id);
+    return c.json({ item, backgroundEnrichQueued }, 201);
+  });
+
+  api.post("/items/inbox/enrich", async (c) => {
+    const raw = await c.req.json().catch(() => ({}));
+    const limit = Math.min(Number((raw as { limit?: number }).limit) || 10, 30);
+    const result = await service.enrichInboxBatch(limit);
+    return c.json(result);
   });
 
   api.post("/items/bibtex", async (c) => {
@@ -157,7 +181,11 @@ export function createApiRouter(
       whyInteresting: body.whyInteresting,
       tags: body.tags,
     });
-    return c.json(result, 201);
+    let queuedCount = 0;
+    for (const item of result.imported) {
+      if (service.enqueueBackgroundEnrich(item.id)) queuedCount++;
+    }
+    return c.json({ ...result, backgroundEnrichQueued: queuedCount > 0 }, 201);
   });
 
   api.post("/items/pdf", async (c) => {
@@ -202,7 +230,8 @@ export function createApiRouter(
         whyInteresting,
         tags,
       });
-      return c.json({ item }, 201);
+      const backgroundEnrichQueued = service.enqueueBackgroundEnrich(item.id);
+      return c.json({ item, backgroundEnrichQueued }, 201);
     } catch (err) {
       try {
         unlinkSync(storedPath);
@@ -211,6 +240,12 @@ export function createApiRouter(
       }
       throw err;
     }
+  });
+
+  api.post("/items/:id/enrich", async (c) => {
+    const id = decodeURIComponent(c.req.param("id"));
+    const result = await service.enrichItem(id);
+    return c.json(result);
   });
 
   api.get("/items/:id/bibtex", async (c) => {

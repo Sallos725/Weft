@@ -35,6 +35,8 @@ async function main() {
     ingestor: () => settingsManager.getIngestor(),
     embedding: () => settingsManager.getEmbeddingProvider(),
     reranker: () => settingsManager.getRerankerProvider(),
+    llm: () => settingsManager.getLlmProvider(),
+    autoEnrichEnabled: () => settingsManager.isAutoEnrichEnabled(),
   });
 
   const app = createApp({
@@ -50,6 +52,9 @@ async function main() {
         embeddingModel: s.embeddingModel,
         rerankerProvider: s.activeRerankerProvider,
         rerankerModel: s.rerankerModel,
+        llmProvider: s.activeLlmProvider,
+        llmModel: s.llmModel,
+        autoEnrichOnInbox: s.autoEnrichOnInbox,
         readerFallbackEnabled: Boolean(s.webReaderFallbackUrl),
         authEnabled: Boolean(apiToken),
       };
@@ -71,7 +76,7 @@ async function main() {
         `[server] MCP endpoint: http://${info.address}:${info.port}/mcp`,
       );
       console.log(
-        `[server] Providers: embedding=${s.activeEmbeddingProvider} (${s.embeddingModel}), reranker=${s.activeRerankerProvider} (${s.rerankerModel || "off"}), readerFallback=${Boolean(s.webReaderFallbackUrl)}`,
+        `[server] Providers: embedding=${s.activeEmbeddingProvider} (${s.embeddingModel}), reranker=${s.activeRerankerProvider} (${s.rerankerModel || "off"}), llm=${s.activeLlmProvider} (${s.llmModel || "off"}, auto=${s.autoEnrichOnInbox}), readerFallback=${Boolean(s.webReaderFallbackUrl)}`,
       );
     },
   );

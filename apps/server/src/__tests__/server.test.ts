@@ -40,6 +40,13 @@ function createMockSettings(): RuntimeSettingsManager {
     webReaderApiKeyPreview: "",
     activeEmbeddingProvider: "jina",
     activeRerankerProvider: "jina",
+    llmProvider: "none",
+    llmModel: "",
+    llmBaseUrl: "",
+    hasLlmApiKey: false,
+    llmApiKeyPreview: "",
+    autoEnrichOnInbox: true,
+    activeLlmProvider: "none",
     updatedAt: null,
   };
   return {
@@ -57,6 +64,12 @@ function createMockSettings(): RuntimeSettingsManager {
       latencyMs: 95,
       detail: "리랭크 정상 응답",
     }),
+    testLlm: vi.fn().mockResolvedValue({
+      ok: true,
+      provider: "gemini",
+      latencyMs: 210,
+      detail: "JSON 구조화 응답 정상",
+    }),
   } as unknown as RuntimeSettingsManager;
 }
 
@@ -71,6 +84,9 @@ describe("HTTP server auth, settings, and MCP routing", () => {
         embeddingModel: "deterministic-hash",
         rerankerProvider: "none",
         rerankerModel: "",
+        llmProvider: "none",
+        llmModel: "",
+        autoEnrichOnInbox: true,
         readerFallbackEnabled: false,
         authEnabled: true,
       },
@@ -120,6 +136,9 @@ describe("HTTP server auth, settings, and MCP routing", () => {
         embeddingModel: "deterministic-hash",
         rerankerProvider: "none",
         rerankerModel: "",
+        llmProvider: "none",
+        llmModel: "",
+        autoEnrichOnInbox: true,
         readerFallbackEnabled: true,
         authEnabled: true,
       },
