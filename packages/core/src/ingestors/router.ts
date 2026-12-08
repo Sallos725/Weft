@@ -227,7 +227,7 @@ export class UrlIngestorRouter {
     const res = await fetch(
       `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(arxivId)}`,
       {
-        headers: { "User-Agent": "repo-subscriber/0.1.0" },
+        headers: { "User-Agent": "weft/0.2.0" },
         signal: AbortSignal.timeout(12000),
       },
     );
@@ -359,7 +359,7 @@ export class UrlIngestorRouter {
     try {
       const headers: Record<string, string> = {
         Accept: "text/plain, text/markdown;q=0.9, */*;q=0.8",
-        "User-Agent": "repo-subscriber/0.1.0",
+        "User-Agent": "weft/0.2.0",
       };
       if (this.webReaderApiKey) {
         headers.Authorization = `Bearer ${this.webReaderApiKey}`;
@@ -393,7 +393,7 @@ export class UrlIngestorRouter {
       const res = await fetch(classified.canonicalUrl, {
         headers: {
           "User-Agent":
-            "Mozilla/5.0 (compatible; RepoSubscriberBot/0.1; +https://github.com)",
+            "Mozilla/5.0 (compatible; WeftBot/0.2; +https://github.com)",
           Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
         },
         redirect: "follow",

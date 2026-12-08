@@ -1,4 +1,4 @@
-# Repo Subscriber — Unified Personal Knowledge Archive Architecture
+# Weft — Unified Personal Knowledge Archive Architecture
 
 > GitHub 레포지토리뿐 아니라 **논문(arXiv), 기술 블로그/아티클, 유튜브 영상, 일반 북마크, 자유 메모**까지 하나의 지식 그래프("개인용 아카식 레코드")로 통합해 저장하고, **3채널 임베딩 + 한/영 Hybrid/Rerank + 원격 MCP + 관계 그래프 웹 UI**로 꺼내 쓰는 셀프호스팅 시스템.
 

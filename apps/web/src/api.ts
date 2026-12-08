@@ -14,7 +14,7 @@ import type {
   SearchResult,
 } from "./types";
 
-const TOKEN_STORAGE_KEY = "repo_subscriber_api_token";
+const TOKEN_STORAGE_KEY = "weft_api_token";
 
 export function getSavedToken(): string {
   return localStorage.getItem(TOKEN_STORAGE_KEY) ?? "";

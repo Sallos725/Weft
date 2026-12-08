@@ -4,7 +4,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type {
   KnowledgeService,
   RuntimeSettingsManager,
-} from "@repo-subscriber/core";
+} from "@weft/core";
 import { Hono, type MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import { createMcpServer } from "./mcp.js";
@@ -138,7 +138,7 @@ export function createApp(options: CreateAppOptions): Hono {
   } else {
     app.get("/", (c) => {
       return c.json({
-        name: "repo-subscriber",
+        name: "weft",
         endpoints: {
           mcp: "/mcp",
           api: "/api/health",

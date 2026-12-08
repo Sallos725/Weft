@@ -113,7 +113,7 @@ export class GitHubFetcher {
   private headers(accept = "application/vnd.github+json"): Record<string, string> {
     const headers: Record<string, string> = {
       Accept: accept,
-      "User-Agent": "repo-subscriber/0.1.0",
+      "User-Agent": "weft/0.2.0",
       "X-GitHub-Api-Version": "2022-11-28",
     };
     if (this.token) {

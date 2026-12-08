@@ -223,7 +223,7 @@ export class RuntimeSettingsManager {
         strict: true,
       });
       const [vec] = await provider.embedBatch(
-        ["Single-image layer decomposition to layered PSD for Live2D"],
+        ["Semantic hybrid search and knowledge graph for developer references"],
         "query",
       );
       return {
@@ -255,11 +255,11 @@ export class RuntimeSettingsManager {
         strict: true,
       });
       const ranked = await provider.rerank(
-        "단일 애니 일러스트에서 Live2D 모델 자동 생성",
+        "로컬 벡터 검색과 하이브리드 리랭킹 라이브러리",
         [
           {
             id: "a",
-            text: "psd2live: converts layered PSD into rigged Live2D models automatically",
+            text: "hybrid-search: combines BM25 lexical matching with dense vector similarity and cross-encoder reranking",
           },
           {
             id: "b",

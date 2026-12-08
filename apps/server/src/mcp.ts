@@ -4,7 +4,7 @@ import {
   ITEM_STATUSES,
   type KnowledgeService,
   RELATION_TYPES,
-} from "@repo-subscriber/core";
+} from "@weft/core";
 import { z } from "zod";
 
 const relationInputField = z.object({
@@ -21,7 +21,7 @@ const relationInputField = z.object({
     .enum(["outgoing", "incoming"])
     .default("outgoing")
     .describe(
-      "outgoing: current item -> targetItem (e.g. see-through feeds_into psd2live); incoming: targetItem -> current item",
+      "outgoing: current item -> targetItem (e.g. tool-a feeds_into tool-b); incoming: targetItem -> current item",
     ),
 });
 
@@ -38,7 +38,7 @@ function jsonResult(data: unknown) {
 
 export function createMcpServer(service: KnowledgeService): McpServer {
   const server = new McpServer({
-    name: "repo-subscriber",
+    name: "weft",
     version: "0.2.0",
   });
 

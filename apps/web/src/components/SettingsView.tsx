@@ -431,7 +431,7 @@ export function SettingsView({
   const mcpConfigJson = useMemo(() => {
     const cfg: Record<string, unknown> = {
       mcpServers: {
-        "repo-subscriber": {
+        weft: {
           url: `${cleanOrigin}/mcp`,
           ...(clientToken.trim()
             ? { headers: { Authorization: `Bearer ${clientToken.trim()}` } }
@@ -447,7 +447,7 @@ export function SettingsView({
       ? `{"Content-Type":"application/json","Authorization":"Bearer ${clientToken.trim()}"}`
       : `{"Content-Type":"application/json"}`;
 
-    return `javascript:(()=>{const sel=window.getSelection?String(window.getSelection()).trim():"";const why=prompt("왜 재밌었나요? (한 줄 메모)",sel.slice(0,120));if(why===null)return;fetch("${cleanOrigin}/api/items/inbox",{method:"POST",headers:${headersJson},body:JSON.stringify({url:location.href,title:document.title,whyInteresting:why,highlight:sel||undefined})}).then(r=>r.ok?alert("아카이브 Inbox에 저장 완료!"):r.text().then(t=>alert("저장 실패: "+t))).catch(e=>alert("요청 실패: "+e));})();`;
+    return `javascript:(()=>{const sel=window.getSelection?String(window.getSelection()).trim():"";const why=prompt("왜 재밌었나요? (한 줄 메모)",sel.slice(0,120));if(why===null)return;fetch("${cleanOrigin}/api/items/inbox",{method:"POST",headers:${headersJson},body:JSON.stringify({url:location.href,title:document.title,whyInteresting:why,highlight:sel||undefined})}).then(r=>r.ok?alert("Weft Inbox에 저장 완료!"):r.text().then(t=>alert("저장 실패: "+t))).catch(e=>alert("요청 실패: "+e));})();`;
   }, [cleanOrigin, clientToken]);
 
   const copyText = async (id: string, text: string, label: string) => {
@@ -1233,7 +1233,7 @@ export function SettingsView({
                     onClick={(e) => e.preventDefault()}
                     draggable
                   >
-                    + Save to Archive
+                    + Save to Weft
                   </a>
                   <button
                     type="button"

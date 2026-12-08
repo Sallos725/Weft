@@ -16,7 +16,7 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.12.1
         version: 1.32.2(zod@3.25.76)
-      '@repo-subscriber/core':
+      '@weft/core':
         specifier: workspace:*
         version: link:../../packages/core
       dotenv:

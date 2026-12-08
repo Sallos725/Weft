@@ -1,18 +1,18 @@
 services:
   postgres:
     image: pgvector/pgvector:pg16
-    container_name: repo-subscriber-db
+    container_name: weft-db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-repo_sub}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-repo_sub_password}
-      POSTGRES_DB: ${POSTGRES_DB:-repo_subscriber}
+      POSTGRES_USER: ${POSTGRES_USER:-weft}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-weft_password}
+      POSTGRES_DB: ${POSTGRES_DB:-weft}
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-repo_sub} -d ${POSTGRES_DB:-repo_subscriber}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-weft} -d ${POSTGRES_DB:-weft}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -21,7 +21,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: repo-subscriber-app
+    container_name: weft-app
     restart: unless-stopped
     depends_on:
       postgres:
@@ -33,7 +33,7 @@ services:
     environment:
       PORT: 3456
       HOST: 0.0.0.0
-      DATABASE_URL: postgres://${POSTGRES_USER:-repo_sub}:${POSTGRES_PASSWORD:-repo_sub_password}@postgres:5432/${POSTGRES_DB:-repo_subscriber}
+      DATABASE_URL: postgres://${POSTGRES_USER:-weft}:${POSTGRES_PASSWORD:-weft_password}@postgres:5432/${POSTGRES_DB:-weft}
       API_TOKEN: ${API_TOKEN:-}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       WEB_READER_FALLBACK_URL: ${WEB_READER_FALLBACK_URL:-}
@@ -57,7 +57,7 @@ services:
   # Optional local AI stack: run with `docker compose --profile local-ai up -d`
   ollama:
     image: ollama/ollama:latest
-    container_name: repo-subscriber-ollama
+    container_name: weft-ollama
     profiles: ["local-ai"]
     restart: unless-stopped
     ports:
@@ -67,7 +67,7 @@ services:
 
   tei-rerank:
     image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.6
-    container_name: repo-subscriber-tei-rerank
+    container_name: weft-tei-rerank
     profiles: ["local-ai"]
     restart: unless-stopped
     command: ["--model-id", "BAAI/bge-reranker-v2-m3", "--port", "80"]

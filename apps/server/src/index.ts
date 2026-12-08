@@ -6,7 +6,7 @@ import {
   loadCoreConfig,
   runMigrations,
   RuntimeSettingsManager,
-} from "@repo-subscriber/core";
+} from "@weft/core";
 import { createApp } from "./app.js";
 
 async function main() {
@@ -63,7 +63,7 @@ async function main() {
     (info) => {
       const s = settingsManager.getMaskedSettings();
       console.log(
-        `[server] Repo Subscriber listening on http://${info.address}:${info.port}`,
+        `[weft] Listening on http://${info.address}:${info.port}`,
       );
       console.log(
         `[server] MCP endpoint: http://${info.address}:${info.port}/mcp`,

@@ -1,7 +1,7 @@
 import type {
   KnowledgeService,
   RuntimeSettingsManager,
-} from "@repo-subscriber/core";
+} from "@weft/core";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../app.js";
 

@@ -10,7 +10,7 @@ import {
   saveItemInputSchema,
   searchItemsInputSchema,
   updateItemInputSchema,
-} from "@repo-subscriber/core";
+} from "@weft/core";
 import { Hono } from "hono";
 import { z } from "zod";
 
@@ -51,7 +51,7 @@ export function createApiRouter(
   api.get("/health", (c) => {
     return c.json({
       ok: true,
-      service: "repo-subscriber",
+      service: "weft",
       ...getMeta(),
     });
   });

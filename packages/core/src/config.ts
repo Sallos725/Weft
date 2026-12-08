@@ -162,8 +162,7 @@ export function loadCoreConfig(
 
   return {
     databaseUrl:
-      env.DATABASE_URL ??
-      "postgres://repo_sub:repo_sub_password@localhost:5432/repo_subscriber",
+      env.DATABASE_URL ?? "postgres://weft:weft_password@localhost:5432/weft",
     githubToken: env.GITHUB_TOKEN || undefined,
     webReaderFallbackUrl: env.WEB_READER_FALLBACK_URL || undefined,
     webReaderApiKey: env.WEB_READER_API_KEY || undefined,

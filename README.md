@@ -1,8 +1,8 @@
-# Repo Subscriber — Personal AI Knowledge Archive
+# Weft — Personal AI Knowledge Archive
 
-GitHub 레포지토리뿐 아니라 **논문(arXiv), 기술 블로그/아티클, 유튜브 영상, 일반 북마크, 자유 메모**까지 하나로 통합해 저장하고, **"핵심 내용 · I/O 입출력 포맷 · 왜 재밌었는지 · 서로 어떤 관계인지"**를 **원격 MCP + 3채널 임베딩/Rerank + 관계 그래프 웹 UI**로 꺼내 쓰는 셀프호스팅 지식 그래프입니다.
+GitHub 레포지토리뿐 아니라 **논문(arXiv), 기술 블로그/아티클, 유튜브 영상, 일반 북마크, 자유 메모**까지 하나로 통합해 엮어두고, **"핵심 내용 · I/O 입출력 포맷 · 왜 재밌었는지 · 서로 어떤 관계인지"**를 **원격 MCP + 3채널 임베딩/Rerank + 관계 그래프 웹 UI**로 꺼내 쓰는 셀프호스팅 지식 그래프입니다.
 
-예를 들어 SIGGRAPH 논문(`paper`), `shitagaki-lab/see-through`(`github_repo`, `single-anime-image → layered-psd`), `tsunehimatoi/psd2live`(`github_repo`, `layered-psd → live2d-cmo3`), 사용기 블로그(`article`), 데모 영상(`video`)을 한 그래프 안에서 `implements` / `feeds_into` / `explains` 관계로 엮어 검색하고 파이프라인 조합까지 추천받을 수 있습니다.
+서로 다른 레포·논문·아티클·영상을 하나의 그래프 안에서 `feeds_into` / `implements` / `explains` / `similar_to` 관계로 연결해 검색하고, 다단계 파이프라인 조합까지 추천받을 수 있습니다.
 
 ---
 
@@ -25,6 +25,7 @@ flowchart LR
   - [ADR-0003: Three-Channel Embeddings & Pluggable Hybrid/Rerank](docs/adr/0003-three-channel-embedding-and-pluggable-rerank.md)
   - [ADR-0004: Remote MCP via Streamable HTTP](docs/adr/0004-remote-mcp-streamable-http.md)
   - [ADR-0005: Unified Personal Knowledge Archive](docs/adr/0005-unified-knowledge-archive.md)
+  - [ADR-0006: Runtime Settings & Custom Endpoints](docs/adr/0006-runtime-settings-and-custom-endpoints.md)
 
 ---
 
@@ -57,7 +58,7 @@ docker compose up -d --build
 ```bash
 # .env에서 EMBEDDING_PROVIDER=ollama, RERANKER_PROVIDER=tei 설정 후:
 docker compose --profile local-ai up -d --build
-docker exec repo-subscriber-ollama ollama pull bge-m3
+docker exec weft-ollama ollama pull bge-m3
 ```
 
 ---
@@ -67,7 +68,7 @@ docker exec repo-subscriber-ollama ollama pull bge-m3
 ```json
 {
   "mcpServers": {
-    "repo-subscriber": {
+    "weft": {
       "url": "https://your-domain.example.com/mcp",
       "headers": {
         "Authorization": "Bearer YOUR_API_TOKEN"
