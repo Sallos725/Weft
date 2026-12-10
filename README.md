@@ -10,6 +10,8 @@
   </p>
 
   <p>
+    <a href="https://github.com/Sallos725/Weft/actions/workflows/ci.yml"><img src="https://github.com/Sallos725/Weft/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-111115?style=flat-square" alt="License: AGPL-3.0" /></a>
     <img src="https://img.shields.io/badge/TypeScript-5.x-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
     <img src="https://img.shields.io/badge/PostgreSQL_16-pgvector_+_pg__trgm-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL 16 + pgvector" />
     <img src="https://img.shields.io/badge/MCP-Streamable_HTTP-111115?style=flat-square" alt="MCP Streamable HTTP" />
@@ -322,3 +324,11 @@ Weft/
 | `LLM_PROVIDER` / `AUTO_ENRICH_ON_INBOX` | `none` / `true` | Optional background LLM (`gemini`, `openai`, `ollama`, `custom`, `none`) |
 
 </details>
+
+---
+
+## Contributing, Security & License
+
+- **Contributing**: See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, testing, and ADR conventions.
+- **Security**: See [SECURITY.md](SECURITY.md) for vulnerability reporting and self-hosting hardening (`API_TOKEN` + TLS).
+- **License**: Distributed under the [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE).
