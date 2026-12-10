@@ -1,6 +1,12 @@
 {
   "name": "weft",
   "version": "0.2.0",
+  "description": "Self-hosted personal AI knowledge archive & interactive graph with 3-channel pgvector search, hybrid RRF/rerank, optional background LLM, PWA, and remote Streamable HTTP MCP",
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Sallos725/Weft.git"
+  },
   "private": true,
   "type": "module",
   "scripts": {
