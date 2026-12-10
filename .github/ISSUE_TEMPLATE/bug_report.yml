@@ -1,0 +1,57 @@
+name: Bug Report
+description: Report a bug in Weft (server, MCP, core ingestor/search, or web/PWA UI)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for taking the time to report a bug! Please include enough detail to reproduce it cleanly.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Web UI / Graph / PWA
+        - Remote MCP (/mcp)
+        - REST API / Server
+        - Ingestor / Academic Papers / PDF / BibTeX
+        - Embedding / Rerank / Background LLM Provider
+        - Docker / Deployment
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open ...
+        2. Run / click ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Deployment method (Docker / local dev), browser or MCP client, active providers (no API keys!).
+      placeholder: |
+        - Deployment: Docker Compose
+        - Client: Chrome PWA / Claude Desktop / Cursor
+        - Providers: Embedding=..., Rerank=..., LLM=...
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs or Error Output
+      render: shell
